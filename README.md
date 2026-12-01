@@ -60,8 +60,7 @@ Os arquivos SQL rodam em ordem numérica:
 - `03_base_analitica.sql`: une balcão e oficina numa visão única de faturamento (OS canceladas
   ficam de fora) e gera o relatório de qualidade dos dados.
 - `04_metricas_estoque.sql`: curva ABC, dias sem venda, cobertura e situação de cada SKU
-  (sem giro, em falta, repor), compra sugerida da curva A (para 30 dias de venda, premissa em
-  `analise.premissa_cobertura`) e estoque por modelo de moto x motos atendidas na oficina.
+  (sem giro, em falta, repor) e estoque por modelo de moto x motos atendidas na oficina.
 - `05_metricas_vendas.sql`: faturamento e margem mensais, margem por categoria.
 - `06_metricas_oficina.sql`: produção e prazo por mecânico, desempenho por serviço,
   orçamentos recusados por faixa de valor e venda casada (peça que combina com cada serviço).
@@ -76,6 +75,9 @@ Os arquivos SQL rodam em ordem numérica:
 
 - `10_metricas_graficos.sql`: movimento da oficina por dia da semana, sazonalidade por categoria e
   a cascata do resultado (do preço cheio ao que sobra).
+- `11_compras.sql`: compra sugerida da curva A para 30 dias de venda, ajustada pela época do ano.
+  O ajuste só vale quando o efeito se repete nos dois anos de histórico, pelo menor dos dois; as
+  premissas ficam em `analise.premissas_compra`.
 
 As métricas usam como "hoje" a última data com movimento nos dados, não o relógio do
 computador, então os números não mudam conforme o dia em que o dashboard é aberto.

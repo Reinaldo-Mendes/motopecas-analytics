@@ -1,4 +1,4 @@
-"""Testes das views de métricas (src/sql/04 a 10).
+"""Testes das views de métricas (src/sql/04 a 11).
 
 Parte 1: um cenário pequeno, montado à mão, em que cada resultado esperado foi calculado
 "na ponta do lápis" (ver comentários). Parte 2: conferência contra o gabarito do gerador.
@@ -27,7 +27,7 @@ import pandas as pd
 import pytest
 
 from conftest import valor
-from pipeline import construir_banco
+from pipeline import PASTA_SQL, construir_banco
 
 REFERENCIA = date(2026, 6, 30)
 
@@ -370,13 +370,62 @@ def test_faturamento_mensal_soma_o_total(con):
     assert total_mensal == pecas + mao
 
 
+def test_fator_de_epoca_exige_os_dois_anos():
+    """Banco mínimo de 2 anos, 1 un. por dia, até 26/11/26 (todo dia aberto).
+
+    "Pico" vende 2 un. por dia em dezembro nos dois anos; "Acaso", só no segundo.
+    Pico: média (365 + 31) / 365 = 1,0849; dezembro = 2 / 1,0849 = 1,8434 (os outros meses ficam
+    7,8% abaixo, menos que os 15% mínimos -> fator 1).
+    Próximos 30 dias = 4 de novembro + 26 de dezembro -> (4 + 26 x 1,8434) / 30 = 1,7310.
+    """
+    con = duckdb.connect()
+    con.execute("""
+        CREATE SCHEMA analise;
+        CREATE TABLE analise.itens_vendidos AS
+        SELECT categoria, d::DATE AS data,
+            CASE WHEN month(d) = 12 AND (categoria = 'Pico' OR d > DATE '2025-11-26')
+                THEN 2 ELSE 1 END AS quantidade
+        FROM range(DATE '2024-11-27', DATE '2026-11-27', INTERVAL 1 DAY) AS t(d),
+            (VALUES ('Pico'), ('Acaso')) AS c(categoria);
+        CREATE VIEW analise.dias_abertos AS SELECT DISTINCT data FROM analise.itens_vendidos;
+        CREATE VIEW analise.referencia AS
+        SELECT max(data) AS data_referencia, min(data) AS data_inicial FROM analise.itens_vendidos;
+        CREATE TABLE analise.estoque AS
+        SELECT 'S-' || categoria AS sku, categoria, 'A' AS classe_abc, 'Ok' AS situacao,
+            35 AS estoque_atual, 5 AS estoque_minimo, 90 AS qtd_vendida_90d, 10.0 AS custo,
+            1000 AS receita_12m
+        FROM (VALUES ('Pico'), ('Acaso')) AS c(categoria);
+    """)
+    con.execute((PASTA_SQL / "11_compras.sql").read_text(encoding="utf-8"))
+    ajustes = dict(con.execute("SELECT categoria, ajuste FROM analise.ajuste_epoca").fetchall())
+    assert ajustes["Pico"] == pytest.approx(1.7310, abs=0.0001)
+    assert ajustes["Acaso"] == 1
+    # Pico: 1 un./dia x 30 x 1,731 = 51,9 -> 52 - 35 = 17 un. e dura 35 / 1,731 = 20 dias.
+    # Acaso: 30 un. em 30 dias, com 35 no estoque -> não precisa comprar.
+    compras = con.execute(
+        "SELECT sku, urgencia, qtd_sugerida, dura_dias FROM analise.compras_curva_a"
+    ).fetchall()
+    assert compras == [("S-Pico", "Acaba em breve", 17, 20)]
+
+
+def test_ajuste_de_epoca_encontra_o_dezembro_dos_acessorios(con):
+    ajustes = dict(con.execute("SELECT categoria, ajuste FROM analise.ajuste_epoca").fetchall())
+    assert 1.6 < ajustes["Acessórios"] < 2.4
+    assert all(0.7 < a < 1.3 for c, a in ajustes.items() if c != "Acessórios")
+
+
+def test_sem_dois_anos_de_historico_nao_ha_ajuste(cenario):
+    assert valor(cenario, "SELECT max(ajuste) FROM analise.ajuste_epoca") == 1
+    assert valor(cenario, "SELECT min(ajuste) FROM analise.ajuste_epoca") == 1
+
+
 def test_compras_da_curva_a_cobrem_a_meta(con):
     """Depois da compra, todo item dura a meta e respeita o mínimo; nenhum urgente fica fora."""
     compras = con.execute("SELECT * FROM analise.compras_curva_a").df()
     assert set(compras.urgencia) == {"Em falta", "Repor", "Acaba em breve"}
     depois = compras.estoque_atual + compras.qtd_sugerida
     assert (compras.qtd_sugerida > 0).all()
-    assert (depois >= compras.qtd_vendida_90d / 90 * 30 - 1e-9).all()
+    assert (depois >= compras.venda_prevista.astype(float) - 1e-9).all()
     assert (depois >= compras.estoque_minimo).all()
     em_breve = compras[compras.urgencia == "Acaba em breve"]
     assert (em_breve.estoque_atual >= em_breve.estoque_minimo).all()

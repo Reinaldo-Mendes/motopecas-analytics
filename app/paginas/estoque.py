@@ -243,7 +243,7 @@ qtd_a = (abc.classe_abc == "A").sum()
 pct_a = qtd_a / len(abc) * 100
 compras = consultar("SELECT * FROM analise.compras_curva_a")
 urgentes = compras[compras.urgencia != "Acaba em breve"]
-meta_dias = int(consultar("SELECT dias FROM analise.premissa_cobertura").dias.iloc[0])
+meta_dias = int(consultar("SELECT dias FROM analise.premissas_compra").dias.iloc[0])
 st.write(
     f"**{qtd_a} itens ({formatar_numero(pct_a)}% do catálogo) fazem 80% da receita** dos "
     "últimos 12 meses. São esses que nunca podem faltar na prateleira. "
@@ -318,15 +318,32 @@ st.caption(
     "Toque num marcador para ver o item."
 )
 
+
 # ---- Compras da curva A (sempre da loja toda) ----
+def texto_ajuste(ajuste: float) -> str:
+    """1.95 -> '+95%'; sem ajuste relevante -> '—'."""
+    pct = round((float(ajuste) - 1) * 100)
+    return f"{pct:+d}%" if pct else "—"
+
+
 secao(
     "O que comprar da curva A",
-    f"Loja toda. Quantidade para {meta_dias} dias de venda, no ritmo dos últimos 90 dias "
-    "(meta usada como premissa).",
+    f"Loja toda. Quantidade para {meta_dias} dias de venda (premissa), no ritmo dos últimos 90 "
+    "dias ajustado pela época do ano.",
 )
 if compras.empty:
     st.success(f"Todos os itens da curva A têm estoque para {meta_dias} dias.")
 else:
+    ajustes = consultar("SELECT * FROM analise.ajuste_epoca ORDER BY ajuste DESC")
+    ajustes["texto"] = ajustes.ajuste.map(texto_ajuste)
+    ajustes = ajustes[ajustes.texto != "—"]
+    if not ajustes.empty:
+        lista_ajustes = ", ".join(f"{a.categoria.lower()} {a.texto}" for a in ajustes.itertuples())
+        st.info(
+            f"Ajuste para os próximos {meta_dias} dias, contra os últimos 90: {lista_ajustes}. "
+            "Só entra o que se repetiu nos dois anos de histórico, pelo menor dos dois efeitos.",
+            icon=":material/calendar_month:",
+        )
     col1, col2 = st.columns(2)
     col1.metric(
         "Comprar agora",
@@ -354,7 +371,8 @@ else:
             Mínimo=compras.estoque_minimo,
             Comprar=compras.qtd_sugerida,
             **{
-                "Dura (dias)": compras.cobertura_dias.astype(int),
+                "Dura (dias)": compras.dura_dias.astype(int),
+                "Época": [texto_ajuste(a) for a in compras.ajuste],
                 "Custo estimado": compras.valor_compra.map(formatar_moeda),
                 "Receita 12 meses": compras.receita_12m.map(formatar_moeda),
             },
@@ -365,6 +383,7 @@ else:
                 "Urgência",
                 "Estoque",
                 "Dura (dias)",
+                "Época",
                 "Mínimo",
                 "Custo estimado",
                 "Receita 12 meses",

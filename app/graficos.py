@@ -21,6 +21,12 @@ SERIES = ["#338ced", "#e76624", "#00a888"]  # ordem fixa: nunca reordenar nem ge
 FATIAS = [*SERIES, "#8b5fe0", "#c98500"]
 NEUTRO = "#8c8c8c"  # para o "resto" quando um destaque é colorido
 STATUS = {"Ativo": "#0aac23", "Em risco": "#fbb315", "Inativo": "#dc3c3d"}
+# urgência da compra -> (cor, símbolo): a forma também muda, para ninguém depender só da cor
+URGENCIA = {
+    "Em falta": ("#dc3c3d", "x"),
+    "Repor": ("#fbb315", "diamond"),
+    "Acaba em breve": (NEUTRO, "circle"),
+}
 FONTE = 'Inter, system-ui, -apple-system, "Segoe UI", sans-serif'  # Inter vem do tema
 CONFIG_PLOTLY = {"displayModeBar": False, "scrollZoom": False}
 

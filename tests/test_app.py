@@ -40,6 +40,20 @@ def test_visao_geral_e_a_pagina_inicial():
     assert app.title[0].value == "Motopeças"
 
 
+def test_curva_abc_destaca_o_que_comprar():
+    app = AppTest.from_file(str(PASTA_APP / "Home.py"), default_timeout=60).run()
+    app.switch_page("paginas/estoque.py").run()
+    nomes = [
+        traco.get("name", "")
+        for g in app.get("plotly_chart")
+        for traco in json.loads(g.proto.spec)["data"]
+    ]
+    for urgencia in ("Em falta", "Repor", "Acaba em breve"):
+        assert any(n.startswith(f"{urgencia} (") for n in nomes), urgencia
+    app.segmented_control(key="grafico_abc").set_value("Curva inteira").run()
+    assert not app.exception, [e.value for e in app.exception]
+
+
 def tipos_de_grafico(app) -> list[str]:
     """Tipo do primeiro traço de cada gráfico da página, lido do JSON enviado ao navegador."""
     return [json.loads(g.proto.spec)["data"][0]["type"] for g in app.get("plotly_chart")]

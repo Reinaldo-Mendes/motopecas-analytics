@@ -14,6 +14,7 @@ from formatacao import (
 )
 from graficos import (
     SERIES,
+    URGENCIA,
     aplicar_layout,
     barras_agrupadas,
     barras_horizontais,
@@ -228,7 +229,10 @@ else:
         ],
         hide_index=True,
     )
-    st.caption("Ordenado pela curva ABC: itens A primeiro, porque são os que mais faturam.")
+    st.caption(
+        "Todas as classes, pela curva ABC: itens A primeiro, porque são os que mais faturam. "
+        "Quantidades sugeridas para a curva A no fim da página."
+    )
 
 # ---- Curva ABC (sempre da loja toda) ----
 secao("Curva ABC", "Sempre da loja toda, independentemente do filtro.")
@@ -237,10 +241,16 @@ abc["pct_itens"] = (abc.index + 1) / len(abc) * 100
 abc["pct_receita"] = abc.receita_12m.cumsum() / abc.receita_12m.sum() * 100
 qtd_a = (abc.classe_abc == "A").sum()
 pct_a = qtd_a / len(abc) * 100
+compras = consultar("SELECT * FROM analise.compras_curva_a")
+urgentes = compras[compras.urgencia != "Acaba em breve"]
+meta_dias = int(consultar("SELECT dias FROM analise.premissa_cobertura").dias.iloc[0])
 st.write(
     f"**{qtd_a} itens ({formatar_numero(pct_a)}% do catálogo) fazem 80% da receita** dos "
-    "últimos 12 meses. São esses que nunca podem faltar na prateleira."
+    "últimos 12 meses. São esses que nunca podem faltar na prateleira. "
+    f"**Hoje, {len(urgentes)} precisam de compra e outros {len(compras) - len(urgentes)} duram "
+    f"menos de {meta_dias} dias.**"
 )
+so_a = escolher_grafico(["Só a curva A", "Curva inteira"], "grafico_abc") == "Só a curva A"
 fig = go.Figure()
 fig.add_scatter(
     x=abc.pct_itens,
@@ -249,26 +259,49 @@ fig.add_scatter(
     name="Receita acumulada",
     line={"color": SERIES[0], "width": 2},
     hovertemplate="%{x:.0f}% dos itens fazem %{y:.0f}% da receita<extra></extra>",
-)
-fig.add_scatter(
-    x=[pct_a],
-    y=[80],
-    mode="markers",
-    marker={"size": 10, "color": SERIES[0]},
-    hoverinfo="skip",
     showlegend=False,
 )
-fig.add_annotation(
-    x=pct_a,
-    y=80,
-    text=f"curva A: {formatar_numero(pct_a)}% dos itens",
-    showarrow=False,
-    xanchor="left",
-    xshift=10,
+# merge = um JOIN: traz a posição de cada item na curva
+pontos = compras.merge(abc[["sku", "pct_itens", "pct_receita"]], on="sku")
+# ordem invertida: os mais urgentes são desenhados por último e ficam por cima
+for urgencia, (cor, simbolo) in reversed(URGENCIA.items()):
+    grupo = pontos[pontos.urgencia == urgencia]
+    fig.add_scatter(
+        x=grupo.pct_itens,
+        y=grupo.pct_receita,
+        mode="markers",
+        name=f"{urgencia} ({len(grupo)})",
+        marker={"size": 10, "color": cor, "symbol": simbolo},
+        customdata=[
+            f"<b>{p.descricao}</b><br>{urgencia}: {formatar_numero(p.estoque_atual)} em estoque "
+            f"(mínimo {formatar_numero(p.estoque_minimo)})<br>"
+            f"Comprar: {formatar_numero(p.qtd_sugerida)}"
+            for p in grupo.itertuples()
+        ],
+        hovertemplate="%{customdata}<extra></extra>",
+        cliponaxis=False,
+    )
+if not so_a:
+    fig.add_annotation(
+        x=pct_a,
+        y=80,
+        text=f"curva A: {formatar_numero(pct_a)}% dos itens",
+        showarrow=False,
+        xanchor="left",
+        xshift=14,
+        yshift=-8,
+    )
+fig = aplicar_layout(fig, altura=360)
+fig.update_layout(legend={"traceorder": "reversed"})
+fig.update_xaxes(ticksuffix="%", range=[0, pct_a + 1] if so_a else [0, 100], tickangle=0)
+fig.update_yaxes(
+    ticksuffix="%",
+    range=[0, 90] if so_a else [0, 105],
+    ticklabelposition="outside",  # dentro do gráfico, os rótulos ficariam sob os marcadores
+    automargin=True,
+    dtick=20,
+    nticks=None,
 )
-fig.update_xaxes(ticksuffix="%", range=[0, 100])
-fig.update_yaxes(ticksuffix="%", range=[0, 105])
-fig = aplicar_layout(fig, legenda=False)
 resumo_abc = estoque_todo.groupby("classe_abc", as_index=False).agg(
     itens=("sku", "count"), receita=("receita_12m", "sum")
 )
@@ -280,4 +313,71 @@ mostrar(
         **{"Receita 12 meses": resumo_abc.receita.map(formatar_moeda)},
     )[["Classe", "Itens", "Receita 12 meses"]],
 )
-st.caption("Eixo horizontal: % dos itens do catálogo, do que mais vende para o que menos vende.")
+st.caption(
+    "Eixo horizontal: % dos itens do catálogo, do que mais vende para o que menos vende. "
+    "Toque num marcador para ver o item."
+)
+
+# ---- Compras da curva A (sempre da loja toda) ----
+secao(
+    "O que comprar da curva A",
+    f"Loja toda. Quantidade para {meta_dias} dias de venda, no ritmo dos últimos 90 dias "
+    "(meta usada como premissa).",
+)
+if compras.empty:
+    st.success(f"Todos os itens da curva A têm estoque para {meta_dias} dias.")
+else:
+    col1, col2 = st.columns(2)
+    col1.metric(
+        "Comprar agora",
+        f"{len(urgentes)} itens",
+        formatar_moeda_curta(urgentes.valor_compra.sum()),
+        delta_color="off",
+        delta_arrow="off",
+        border=True,
+        help="Em falta ou abaixo do mínimo. Abaixo, o custo estimado da compra.",
+    )
+    col2.metric(
+        "Acabam em breve",
+        f"{len(compras) - len(urgentes)} itens",
+        formatar_moeda_curta(compras.valor_compra.sum() - urgentes.valor_compra.sum()),
+        delta_color="off",
+        delta_arrow="off",
+        border=True,
+        help=f"Ainda no mínimo ou acima, mas com estoque para menos de {meta_dias} dias.",
+    )
+    st.dataframe(
+        compras.assign(
+            Item=compras.descricao,
+            Urgência=compras.urgencia,
+            Estoque=compras.estoque_atual,
+            Mínimo=compras.estoque_minimo,
+            Comprar=compras.qtd_sugerida,
+            **{
+                "Dura (dias)": compras.cobertura_dias.astype(int),
+                "Custo estimado": compras.valor_compra.map(formatar_moeda),
+                "Receita 12 meses": compras.receita_12m.map(formatar_moeda),
+            },
+        )[
+            [
+                "Item",
+                "Comprar",
+                "Urgência",
+                "Estoque",
+                "Dura (dias)",
+                "Mínimo",
+                "Custo estimado",
+                "Receita 12 meses",
+            ]
+        ],
+        hide_index=True,
+        # largura fixa: no celular, a quantidade a comprar aparece sem rolar a tabela
+        column_config={
+            "Item": st.column_config.TextColumn(width=220),
+            "Comprar": st.column_config.NumberColumn(width=80),
+        },
+    )
+    st.caption(
+        "Em falta primeiro e, em cada grupo, do que mais fatura para o que menos fatura. Nos itens "
+        "em falta, a quantidade tende a ser baixa: prateleira vazia não registra venda."
+    )

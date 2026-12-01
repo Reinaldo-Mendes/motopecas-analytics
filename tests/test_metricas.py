@@ -175,6 +175,16 @@ def test_dias_sem_venda_valor_parado_e_cobertura(cenario):
     assert p_b["cobertura_dias"] == 257  # 20 un. / (7 un. em 90 dias) = 257,1 dias
 
 
+def test_compras_da_curva_a(cenario):
+    # A = P-B e P-A. P-B: 20 em estoque contra 7 / 90 x 30 = 2,3 por mês -> não entra.
+    # P-A: estoque 2 < mínimo 5. Vende 10 / 90 x 30 = 3,33 -> 4 un., abaixo do mínimo 5, então
+    # vale o mínimo: comprar 5 - 2 = 3 un. x R$ 10. P-E está em falta, mas é classe B.
+    compras = cenario.execute(
+        "SELECT sku, urgencia, qtd_sugerida, valor_compra FROM analise.compras_curva_a"
+    ).fetchall()
+    assert compras == [("P-A", "Repor", 3, 30)]
+
+
 def test_faturamento_de_junho(cenario):
     junho = linha(cenario, "SELECT * FROM analise.faturamento_mensal WHERE mes = '2026-06-01'")
     assert junho["pecas_balcao"] == 960  # 700 + 200 + 60
@@ -358,6 +368,25 @@ def test_faturamento_mensal_soma_o_total(con):
     pecas = valor(con, "SELECT sum(receita) FROM analise.itens_vendidos")
     mao = valor(con, "SELECT sum(valor_mao_obra) FROM analise.ordens_concluidas")
     assert total_mensal == pecas + mao
+
+
+def test_compras_da_curva_a_cobrem_a_meta(con):
+    """Depois da compra, todo item dura a meta e respeita o mínimo; nenhum urgente fica fora."""
+    compras = con.execute("SELECT * FROM analise.compras_curva_a").df()
+    assert set(compras.urgencia) == {"Em falta", "Repor", "Acaba em breve"}
+    depois = compras.estoque_atual + compras.qtd_sugerida
+    assert (compras.qtd_sugerida > 0).all()
+    assert (depois >= compras.qtd_vendida_90d / 90 * 30 - 1e-9).all()
+    assert (depois >= compras.estoque_minimo).all()
+    em_breve = compras[compras.urgencia == "Acaba em breve"]
+    assert (em_breve.estoque_atual >= em_breve.estoque_minimo).all()
+    urgentes = valor(
+        con,
+        """
+        SELECT count(*) FROM analise.estoque
+        WHERE classe_abc = 'A' AND situacao IN ('Em falta', 'Repor')""",
+    )
+    assert urgentes == len(compras) - len(em_breve)
 
 
 def test_classe_a_concentra_80_por_cento(con):

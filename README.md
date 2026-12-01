@@ -60,7 +60,8 @@ Os arquivos SQL rodam em ordem numérica:
 - `03_base_analitica.sql`: une balcão e oficina numa visão única de faturamento (OS canceladas
   ficam de fora) e gera o relatório de qualidade dos dados.
 - `04_metricas_estoque.sql`: curva ABC, dias sem venda, cobertura e situação de cada SKU
-  (sem giro, em falta, repor) e estoque por modelo de moto x motos atendidas na oficina.
+  (sem giro, em falta, repor), compra sugerida da curva A (para 30 dias de venda, premissa em
+  `analise.premissa_cobertura`) e estoque por modelo de moto x motos atendidas na oficina.
 - `05_metricas_vendas.sql`: faturamento e margem mensais, margem por categoria.
 - `06_metricas_oficina.sql`: produção e prazo por mecânico, desempenho por serviço,
   orçamentos recusados por faixa de valor e venda casada (peça que combina com cada serviço).
@@ -96,7 +97,7 @@ explicando cada gráfico. `app/Home.py` monta o menu (`st.navigation`) e as pág
 | Página | O que responde |
 |---|---|
 | Visão geral | Como foi o último mês, o que fazer esta semana e os achados em cartões, do maior impacto em R$ para o menor |
-| Estoque | Dinheiro parado, itens em falta, o que comprar, mapa do estoque (treemap), curva ABC e estoque x motos atendidas |
+| Estoque | Dinheiro parado, itens em falta, o que comprar, mapa do estoque (treemap), curva ABC com a compra sugerida e estoque x motos atendidas |
 | Vendas e margem | Faturamento e sua origem, cascata do resultado, margem, giro × margem por item, sazonalidade, descontos sem critério, custo das formas de pagamento e chuva x pneus |
 | Oficina | Volume de OS, dia da semana mais cheio, orçamentos recusados, produção e prazo por mecânico, serviços e venda casada |
 | Clientes | Troca de óleo prevista para a semana, perfil descoberto pela frequência, visitas × gasto, intervalo entre visitas e quem sumiu |

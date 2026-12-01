@@ -3,7 +3,7 @@
 import plotly.graph_objects as go
 import streamlit as st
 
-from componentes import cabecalho, secao
+from componentes import cabecalho, escolher_grafico, secao
 from dados import consultar
 from formatacao import (
     formatar_data,
@@ -12,7 +12,14 @@ from formatacao import (
     formatar_numero,
     formatar_pct,
 )
-from graficos import SERIES, aplicar_layout, barras_agrupadas, barras_horizontais, mostrar
+from graficos import (
+    SERIES,
+    aplicar_layout,
+    barras_agrupadas,
+    barras_horizontais,
+    mostrar,
+    treemap,
+)
 
 cabecalho("Estoque", "Dinheiro parado, itens em falta, o que comprar e a curva ABC.")
 
@@ -62,6 +69,39 @@ col2.metric(
     help="Estoque abaixo do mínimo cadastrado e com saída recente.",
 )
 
+# ---- Mapa do estoque (treemap) ----
+secao(
+    "Mapa do dinheiro em estoque",
+    "Área = valor a preço de custo. Toque numa categoria ou situação para ver os itens.",
+)
+CORES_SITUACAO = {"Ok": SERIES[0], "Sem giro": SERIES[1], "Repor": SERIES[2]}
+FUNDO_GRUPO = "#5f6672"  # cinza das molduras; o texto branco precisa ser legível
+com_valor = estoque[estoque.valor_estoque > 0]
+com_valor = com_valor.assign(valor=com_valor.valor_estoque.astype(float))
+# O treemap recebe uma linha por bloco: raiz -> categoria -> situação -> item
+blocos = [("loja", "Estoque", "", com_valor.valor.sum(), FUNDO_GRUPO)]
+for cat, grupo in com_valor.groupby("categoria"):
+    blocos.append((cat, cat, "loja", grupo.valor.sum(), FUNDO_GRUPO))
+    for sit, itens_sit in grupo.groupby("situacao"):
+        chave, cor = f"{cat}/{sit}", CORES_SITUACAO[sit]
+        blocos.append((chave, sit, cat, itens_sit.valor.sum(), cor))
+        blocos += [
+            (f"{chave}/{i.sku}", i.descricao, chave, i.valor, cor) for i in itens_sit.itertuples()
+        ]
+ids, nomes, pais, valores, cores = (list(c) for c in zip(*blocos, strict=True))
+mapa = com_valor.pivot_table(
+    index="categoria", columns="situacao", values="valor", aggfunc="sum", fill_value=0
+)
+mostrar(
+    treemap(ids, nomes, pais, valores, cores, [formatar_moeda_curta(v) for v in valores]),
+    mapa.assign(Total=mapa.sum(axis=1))
+    .sort_values("Total", ascending=False)
+    .map(formatar_moeda)
+    .rename_axis("Categoria")
+    .reset_index(),
+)
+st.caption("Azul = ok; laranja = sem giro há 6+ meses; verde-água = abaixo do mínimo (repor).")
+
 # ---- Dinheiro parado por categoria ----
 secao("Onde está o dinheiro parado")
 por_categoria = (
@@ -72,12 +112,30 @@ por_categoria = (
 if por_categoria.empty:
     st.info("Nenhum item sem giro nesta categoria.")
 else:
-    fig = barras_horizontais(
-        por_categoria.categoria.tolist(),
-        por_categoria.valor.tolist(),
-        "Valor parado",
-        textos=[formatar_moeda_curta(v) for v in por_categoria.valor],
-    )
+    if escolher_grafico(["Barras", "Treemap"], "grafico_parado") == "Treemap":
+        # raiz -> categoria -> item, só com o que está sem giro. Mostra 2 níveis por vez: com
+        # todos os itens abertos, os blocos ficam pequenos demais para ler no celular.
+        total_parado = float(sem_giro.valor_estoque.sum())
+        blocos = [("parado", "Estoque parado", "", total_parado, FUNDO_GRUPO)]
+        blocos += [
+            (c.categoria, c.categoria, "parado", float(c.valor), SERIES[1])
+            for c in por_categoria.itertuples()
+        ]
+        blocos += [
+            (i.sku, i.descricao, i.categoria, float(i.valor_estoque), SERIES[1])
+            for i in sem_giro.itertuples()
+        ]
+        ids, nomes, pais, valores, cores = (list(c) for c in zip(*blocos, strict=True))
+        textos = [formatar_moeda_curta(v) for v in valores]
+        fig = treemap(ids, nomes, pais, valores, cores, textos, niveis=2)
+        st.caption("Toque numa categoria para ver os itens.")
+    else:
+        fig = barras_horizontais(
+            por_categoria.categoria.tolist(),
+            por_categoria.valor.tolist(),
+            "Valor parado",
+            textos=[formatar_moeda_curta(v) for v in por_categoria.valor],
+        )
     mostrar(
         fig,
         por_categoria.assign(

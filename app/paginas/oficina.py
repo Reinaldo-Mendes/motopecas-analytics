@@ -12,7 +12,7 @@ from formatacao import (
     formatar_numero,
     formatar_pct,
 )
-from graficos import NEUTRO, SERIES, barras_horizontais, linha, mostrar
+from graficos import NEUTRO, SERIES, barras_horizontais, linha, mapa_de_calor, mostrar
 
 cabecalho("Oficina", "OS (ordens de serviço): volume, recusas, prazo e o que vender junto.")
 
@@ -61,6 +61,36 @@ mostrar(
         rotulos, mensal.qtd_os.tolist(), "OS", rotulo_final=formatar_numero(mensal.qtd_os.iloc[-1])
     ),
     mensal.assign(Mês=rotulos, OS=mensal.qtd_os)[["Mês", "OS"]],
+)
+
+# ---- Dia da semana (sempre 12 meses) ----
+secao(
+    "Que dia a oficina enche",
+    "OS por dia aberto, nos últimos 12 meses completos. Quanto mais azul, mais cheio.",
+)
+movimento = consultar("""
+    SELECT d.*
+    FROM analise.oficina_dia_semana AS d
+    JOIN (SELECT mes FROM analise.faturamento_mensal WHERE mes_completo
+          ORDER BY mes DESC LIMIT 12) AS m USING (mes)
+    ORDER BY d.mes, d.dia_semana
+""")
+DIAS_SEMANA = ["seg", "ter", "qua", "qui", "sex", "sáb", "dom"]
+grade = movimento.pivot(index="mes", columns="dia_semana", values="media_os").astype(float)
+grade.index = [formatar_mes(m) for m in grade.index]
+grade.columns = [DIAS_SEMANA[d - 1] for d in grade.columns]
+textos = grade.map(lambda v: formatar_numero(v, 1))
+mostrar(
+    mapa_de_calor(grade, "%{z:.1f} OS por dia", textos=textos),
+    textos.rename_axis("Mês").reset_index(),
+)
+por_dia = movimento.groupby("dia_semana")[["qtd_os", "dias_abertos"]].sum()
+por_dia = por_dia.qtd_os / por_dia.dias_abertos
+cheio = por_dia.idxmax()
+st.caption(
+    f"O dia mais cheio é {DIAS_SEMANA[cheio - 1]}, com {formatar_numero(por_dia[cheio], 1)} OS em "
+    f"média, contra {formatar_numero(por_dia.drop(cheio).mean(), 1)} nos outros dias. Agendar os "
+    "serviços que podem esperar (revisão, por exemplo) para os dias vazios reduz a fila."
 )
 
 # ---- Orçamentos recusados (sempre 12 meses) ----

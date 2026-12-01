@@ -4,6 +4,7 @@ AppTest executa o app do Streamlit sem navegador (como um teste de integração)
 ponto de entrada (Home.py, que monta o menu) e navega para cada página, como um usuário faria.
 """
 
+import json
 from pathlib import Path
 
 import pytest
@@ -37,3 +38,30 @@ def test_visao_geral_e_a_pagina_inicial():
     app = AppTest.from_file(str(PASTA_APP / "Home.py"), default_timeout=60).run()
     assert not app.exception, [e.value for e in app.exception]
     assert app.title[0].value == "Motopeças"
+
+
+def tipos_de_grafico(app) -> list[str]:
+    """Tipo do primeiro traço de cada gráfico da página, lido do JSON enviado ao navegador."""
+    return [json.loads(g.proto.spec)["data"][0]["type"] for g in app.get("plotly_chart")]
+
+
+@pytest.mark.parametrize(
+    ("pagina", "chave", "opcao", "tipo_antes", "tipo_depois"),
+    [
+        ("visao_geral", "grafico_faturamento_visao_geral", "Linhas", "bar", "scatter"),
+        ("vendas", "grafico_faturamento_vendas", "Linhas", "bar", "scatter"),
+        ("vendas", "grafico_origem", "Barras", "pie", "bar"),
+        ("vendas", "grafico_pagamento", "Pizza", "bar", "pie"),
+        ("vendas", "grafico_sazonalidade", "Linhas", "heatmap", "scatter"),
+        ("estoque", "grafico_parado", "Treemap", "bar", "treemap"),
+    ],
+)
+def test_seletor_troca_o_grafico(pagina, chave, opcao, tipo_antes, tipo_depois):
+    app = AppTest.from_file(str(PASTA_APP / "Home.py"), default_timeout=60).run()
+    app.switch_page(f"paginas/{pagina}.py").run()
+    antes = tipos_de_grafico(app)
+    app.segmented_control(key=chave).set_value(opcao).run()
+    assert not app.exception, [e.value for e in app.exception]
+    depois = tipos_de_grafico(app)
+    assert depois.count(tipo_antes) == antes.count(tipo_antes) - 1
+    assert depois.count(tipo_depois) == antes.count(tipo_depois) + 1

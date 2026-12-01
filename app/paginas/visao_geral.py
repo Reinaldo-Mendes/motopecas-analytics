@@ -2,7 +2,7 @@
 
 import streamlit as st
 
-from componentes import cabecalho, grade_de_cartoes, link_pagina, secao
+from componentes import cabecalho, grade_de_cartoes, grafico_faturamento, link_pagina, secao
 from dados import calcular, consultar, referencia
 from diagnostico import (
     principais_achados,
@@ -19,7 +19,7 @@ from formatacao import (
     formatar_numero,
     formatar_pct,
 )
-from graficos import barras_empilhadas, mostrar
+from graficos import mostrar
 
 ref = referencia()
 cabecalho(
@@ -118,18 +118,10 @@ secao("Contexto")
 grade_de_cartoes(contexto)
 
 # ---- Faturamento mensal ----
-secao("Faturamento mensal", "Barras claras = mês incompleto (início ou fim dos dados).")
+secao("Faturamento mensal", "Mês incompleto: barra clara; nas linhas, fica de fora.")
 fat = consultar("SELECT * FROM analise.faturamento_mensal ORDER BY mes")
 rotulos = [formatar_mes(m) for m in fat.mes]
-fig = barras_empilhadas(
-    rotulos,
-    {
-        "Peças no balcão": fat.pecas_balcao.tolist(),
-        "Peças na oficina": fat.pecas_oficina.tolist(),
-        "Mão de obra": fat.mao_de_obra.tolist(),
-    },
-    completos=fat.mes_completo.tolist(),
-)
+fig = grafico_faturamento(fat, "grafico_faturamento_visao_geral")
 tabela = fat.assign(
     Mês=rotulos,
     **{

@@ -17,6 +17,8 @@ import plotly.graph_objects as go
 import streamlit as st
 
 SERIES = ["#338ced", "#e76624", "#00a888"]  # ordem fixa: nunca reordenar nem gerar cores novas
+# só para a rosca de 4 ou 5 fatias: validada entre fatias VIZINHAS (a última encosta na primeira)
+FATIAS = [*SERIES, "#8b5fe0", "#c98500"]
 NEUTRO = "#8c8c8c"  # para o "resto" quando um destaque é colorido
 STATUS = {"Ativo": "#0aac23", "Em risco": "#fbb315", "Inativo": "#dc3c3d"}
 FONTE = 'Inter, system-ui, -apple-system, "Segoe UI", sans-serif'  # Inter vem do tema
@@ -129,6 +131,23 @@ def linha(
     return aplicar_layout(fig, legenda=False)
 
 
+def linhas(rotulos: list[str], series: dict[str, list[float]]) -> go.Figure:
+    """Uma linha por série (até 3), em reais, com legenda."""
+    fig = go.Figure()
+    for (nome, valores), cor in zip(series.items(), SERIES, strict=False):
+        fig.add_scatter(
+            x=rotulos,
+            y=valores,
+            name=nome,
+            mode="lines+markers",
+            line={"color": cor, "width": 2},
+            marker={"size": 8, "color": cor},
+            hovertemplate=f"<b>%{{x}}</b><br>{nome}: R$ %{{y:,.0f}}<extra></extra>",
+        )
+    fig.update_yaxes(tickprefix="R$ ", tickformat=",.0f", rangemode="tozero")
+    return aplicar_layout(fig)
+
+
 def barras_agrupadas(
     categorias: list[str],
     series: dict[str, list[float]],
@@ -188,3 +207,200 @@ def barras_horizontais(
     fig = aplicar_layout(fig, altura=altura, legenda=False)
     fig.update_layout(margin={"l": 8, "r": 90, "t": 8, "b": 8}, bargap=0.3)
     return eixo_de_categorias(fig)
+
+
+def roscas(grupos: dict[str, dict[str, float]], formato: str = "%{value:,.0f}") -> go.Figure:
+    """Uma ou mais roscas (pizza com furo) lado a lado, com as mesmas fatias e cores.
+
+    `grupos` = {título no centro: {fatia: valor}}. Até 5 fatias: acima disso, use barras.
+    Com 4 ou 5, o nome vai escrito na própria fatia, para ninguém depender só da cor.
+    """
+    fig = go.Figure()
+    largura = 1 / len(grupos)
+    nome_na_fatia = max(len(fatias) for fatias in grupos.values()) > len(SERIES)
+    folga = 0.2 if nome_na_fatia else 0.06  # espaço dos lados para os rótulos
+    for i, (titulo, fatias) in enumerate(grupos.items()):
+        if len(fatias) > len(FATIAS):
+            raise ValueError("Rosca aceita no máximo 5 fatias; use barras_horizontais.")
+        x0, x1 = i * largura, (i + 1) * largura
+        fig.add_pie(
+            labels=list(fatias),
+            values=list(fatias.values()),
+            hole=0.6,
+            sort=False,  # a cor e a posição seguem a fatia, não o tamanho dela
+            direction="clockwise",
+            domain={"x": [x0 + folga, x1 - folga]},
+            marker={"colors": FATIAS},
+            texttemplate="%{label}<br>%{percent:.0%}" if nome_na_fatia else "%{percent:.0%}",
+            textposition="outside",
+            hovertemplate=f"<b>%{{label}}</b><br>{formato} (%{{percent:.1%}})<extra></extra>",
+        )
+        fig.add_annotation(
+            text=f"<b>{titulo}</b>",
+            x=(x0 + x1) / 2,
+            y=0.5,
+            xref="paper",
+            yref="paper",
+            xanchor="center",
+            showarrow=False,
+        )
+    fig = aplicar_layout(fig, altura=300, legenda=not nome_na_fatia)
+    return fig.update_layout(margin={"l": 8, "r": 8, "t": 40, "b": 24}, legend={"y": 1.1})
+
+
+def dispersao(
+    grupos: dict[str, pd.DataFrame],
+    cores: list[str] | None = None,
+    log_x: bool = False,
+    log_y: bool = False,
+) -> go.Figure:
+    """Dispersão: um ponto por linha. Cada DataFrame traz as colunas x, y e texto (do toque)."""
+    fig = go.Figure()
+    for (nome, pontos), cor in zip(grupos.items(), cores or SERIES, strict=False):
+        fig.add_scatter(
+            x=pontos.x,
+            y=pontos.y,
+            mode="markers",
+            name=nome,
+            marker={"size": 8, "color": cor, "opacity": 0.7, "line": {"width": 0}},
+            customdata=pontos[["texto"]],
+            hovertemplate="%{customdata[0]}<extra></extra>",
+        )
+    fig = aplicar_layout(fig, altura=380)
+    fig.update_xaxes(tickangle=0)
+    if log_x:
+        fig.update_xaxes(type="log", dtick=1)  # um rótulo por potência de 10
+    if log_y:
+        fig.update_yaxes(type="log", dtick=1, nticks=None)
+    return fig
+
+
+def mapa_de_calor(
+    matriz: pd.DataFrame,
+    formato: str,
+    divergente: bool = False,
+    textos: pd.DataFrame | None = None,
+    limite: float | None = None,
+) -> go.Figure:
+    """Grade em que a cor é o valor (linhas e colunas = índice e colunas da matriz).
+
+    `divergente=True`: azul acima de zero, vermelho abaixo e o meio transparente (some no fundo
+    claro ou escuro); `limite` é o valor em que a cor chega ao máximo, para um pico isolado não
+    apagar o resto. Sem isso, vai do azul-claro ao escuro em cores sólidas, e o Plotly escolhe
+    texto branco ou preto conforme a célula, legível nos dois temas.
+    """
+    if divergente:
+        escala = [
+            [0, "rgba(220,60,61,0.9)"],
+            [0.5, "rgba(140,140,140,0.15)"],
+            [1, "rgba(37,125,224,0.95)"],
+        ]
+        extremo = limite or matriz.abs().max().max()
+        limites = {"zmin": -extremo, "zmax": extremo}
+    else:
+        escala = [[0, "#cce3fd"], [0.5, "#519ced"], [1, "#1757ac"]]
+        limites = {"zmin": matriz.min().min(), "zmax": matriz.max().max()}
+    fig = go.Figure()
+    fig.add_heatmap(
+        z=matriz.to_numpy(),
+        x=list(matriz.columns),
+        y=list(matriz.index),
+        colorscale=escala,
+        showscale=False,
+        xgap=2,
+        ygap=2,
+        hovertemplate=f"<b>%{{y}} · %{{x}}</b><br>{formato}<extra></extra>",
+        **limites,
+    )
+    if textos is not None:
+        fig.update_traces(text=textos.to_numpy(), texttemplate="%{text}", textfont={"size": 12})
+    fig = aplicar_layout(fig, altura=max(260, 30 * len(matriz) + 50), legenda=False)
+    muitas = len(matriz.columns) > 7  # no celular, 12 rótulos deitados se sobrepõem
+    fig.update_xaxes(side="top", tickangle=-90 if muitas else 0, type="category", dtick=1)
+    fig.update_yaxes(type="category")
+    return eixo_de_categorias(fig)
+
+
+def treemap(
+    ids: list[str],
+    rotulos: list[str],
+    pais: list[str],
+    valores: list[float],
+    cores: list[str],
+    textos: list[str],
+    niveis: int = 3,
+) -> go.Figure:
+    """Retângulos dentro de retângulos: a área é o valor. Tocar num bloco abre o nível seguinte."""
+    fig = go.Figure()
+    fig.add_treemap(
+        ids=ids,
+        labels=rotulos,
+        parents=pais,
+        values=valores,
+        branchvalues="total",  # o valor do pai já é a soma dos filhos
+        maxdepth=niveis,
+        marker={"colors": cores, "cornerradius": 4, "line": {"width": 1}},
+        text=textos,
+        texttemplate="%{label}<br>%{text}",
+        hovertemplate="<b>%{label}</b><br>%{text}<extra></extra>",
+        tiling={"pad": 2},
+        textfont={"color": "#ffffff"},
+        outsidetextfont={"color": "#ffffff"},
+    )
+    return aplicar_layout(fig, altura=460, legenda=False)
+
+
+def cascata(etapas: list[tuple[str, float, bool]], textos: list[str]) -> go.Figure:
+    """Cascata horizontal. Cada etapa é (nome, valor, é_total): totais em azul, saídas em laranja.
+
+    Para os totais, o valor é o acumulado; para as demais etapas, a variação (negativa = saída).
+    """
+    fig = go.Figure()
+    fig.add_waterfall(
+        y=[nome for nome, _, _ in etapas],
+        x=[valor for _, valor, _ in etapas],
+        measure=["absolute" if total else "relative" for _, _, total in etapas],
+        orientation="h",
+        totals={"marker": {"color": SERIES[0]}},
+        decreasing={"marker": {"color": SERIES[1]}},
+        connector={"line": {"color": NEUTRO, "width": 1}},
+        customdata=textos,
+        hovertemplate="<b>%{y}</b><br>%{customdata}<extra></extra>",
+    )
+    # rótulo sempre à direita da barra: o padrão põe o das saídas à esquerda, sobre as categorias
+    anterior = 0.0
+    for (nome, valor, total), texto in zip(etapas, textos, strict=True):
+        fig.add_annotation(
+            x=valor if total else max(anterior, anterior + valor),
+            y=nome,
+            text=texto,
+            showarrow=False,
+            xanchor="left",
+            xshift=4,
+        )
+        anterior = valor if total else anterior + valor
+    # eixo fixo: os rótulos ocupam a margem direita em vez de encolher as barras
+    maior = max(valor for _, valor, _ in etapas)
+    fig.update_xaxes(showticklabels=False, showgrid=False, showline=False, range=[0, maior])
+    fig = aplicar_layout(fig, altura=44 * len(etapas) + 20, legenda=False)
+    fig.update_layout(margin={"l": 8, "r": 100, "t": 8, "b": 8}, waterfallgap=0.3)
+    return eixo_de_categorias(fig)
+
+
+def histograma(
+    series: dict[str, list[float]], inicio: int, fim: int, passo: int, sufixo: str = ""
+) -> go.Figure:
+    """Histograma empilhado: quantos casos caem em cada faixa de valor."""
+    fig = go.Figure()
+    for (nome, valores), cor in zip(series.items(), SERIES, strict=False):
+        fig.add_histogram(
+            x=valores,
+            name=nome,
+            xbins={"start": inicio, "end": fim, "size": passo},
+            autobinx=False,
+            marker={"color": cor, "line": {"width": 0}},
+            hovertemplate=f"<b>%{{x}}</b><br>{nome}: %{{y}}<extra></extra>",
+        )
+    fig.update_layout(barmode="stack", bargap=0.08)
+    fig = aplicar_layout(fig)
+    return fig.update_xaxes(tickangle=0, ticksuffix=sufixo, range=[inicio, fim])

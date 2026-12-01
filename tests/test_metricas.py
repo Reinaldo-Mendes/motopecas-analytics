@@ -1,4 +1,4 @@
-"""Testes das views de métricas (src/sql/04 a 07).
+"""Testes das views de métricas (src/sql/04 a 10).
 
 Parte 1: um cenário pequeno, montado à mão, em que cada resultado esperado foi calculado
 "na ponta do lápis" (ver comentários). Parte 2: conferência contra o gabarito do gerador.
@@ -288,6 +288,38 @@ def test_venda_casada_sem_o_item(cenario):
     assert oleo["qtd_os"] == 13
     assert oleo["taxa_atual"] == 0
     assert oleo["receita_potencial_12m"] == 0
+
+
+def test_oficina_por_dia_da_semana(cenario):
+    # Jun/2026: dias abertos 01 (seg), 20 (sáb) e 30 (ter, com 1 OS).
+    # A OS cancelada de 15/06 não conta nem abre o dia.
+    junho = cenario.execute(
+        "SELECT dia_semana, dias_abertos, qtd_os, media_os FROM analise.oficina_dia_semana "
+        "WHERE mes = '2026-06-01' ORDER BY dia_semana"
+    ).fetchall()
+    assert junho == [(1, 1, 0, 0), (2, 1, 1, 1), (6, 1, 0, 0)]
+
+
+def test_sazonalidade_usa_receita_por_dia_aberto(cenario):
+    # 16 dias abertos (13 de OS + 3 só de balcão) e 1.100 de peças -> média 68,75 por dia.
+    # Junho: 960 em 3 dias = 320 por dia.
+    junho = linha(cenario, "SELECT * FROM analise.sazonalidade_categoria WHERE mes_ano = 6")
+    assert float(junho["receita_por_dia"]) == pytest.approx(320)
+    assert float(junho["variacao"]) == pytest.approx(320 / 68.75 - 1)
+
+
+def test_cascata_do_resultado(cenario):
+    # Faturamento 1.425; desconto 22,22; custo 8x50 + 10x10 + 3x10 + 4x5 = 550;
+    # taxa: 700 no crédito x 3,2% = 22,40. Sobra = 1425 - 550 - 22,40.
+    etapas = {
+        k: float(v) for k, v in linha(cenario, "SELECT * FROM analise.cascata_resultado").items()
+    }
+    assert etapas["faturamento"] == 1425
+    assert etapas["preco_cheio"] == pytest.approx(1447.22, abs=0.01)
+    assert etapas["custo_pecas"] == 550
+    assert etapas["lucro_bruto"] == 875
+    assert etapas["taxas"] == pytest.approx(22.40)
+    assert etapas["sobra"] == pytest.approx(852.60)
 
 
 # ---- Parte 2: dados completos x gabarito do gerador ----------------------------------

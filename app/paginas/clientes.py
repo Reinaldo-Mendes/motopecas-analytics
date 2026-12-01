@@ -14,7 +14,15 @@ from formatacao import (
     formatar_pct,
     formatar_telefone,
 )
-from graficos import STATUS, aplicar_layout, eixo_de_categorias, mostrar
+from graficos import (
+    STATUS,
+    aplicar_layout,
+    dispersao,
+    eixo_de_categorias,
+    histograma,
+    mostrar,
+    roscas,
+)
 
 cabecalho(
     "Clientes",
@@ -144,11 +152,96 @@ gasto = clientes.groupby("perfil").gasto_12m.sum().reindex(ordem_perfis)
 tabela["% do gasto 12m"] = (gasto / gasto.sum()).map(formatar_pct).to_numpy()
 mostrar(fig, tabela)
 
+secao(
+    "Poucos clientes, muito dinheiro",
+    "Quantos clientes há em cada perfil e quanto eles gastaram nos últimos 12 meses.",
+)
+qtd_perfil = clientes.perfil.value_counts().reindex(ordem_perfis, fill_value=0)
+mostrar(
+    roscas({"Clientes": qtd_perfil.to_dict(), "Gasto": gasto.astype(float).to_dict()}),
+    pd.DataFrame(
+        {
+            "Perfil": ordem_perfis,
+            "Clientes": qtd_perfil.map(formatar_numero).tolist(),
+            "% dos clientes": (qtd_perfil / qtd_perfil.sum()).map(formatar_pct).tolist(),
+            "Gasto 12 meses": gasto.map(formatar_moeda).tolist(),
+            "% do gasto": (gasto / gasto.sum()).map(formatar_pct).tolist(),
+        }
+    ),
+)
 motoboys = clientes[clientes.perfil == "Motoboy"]
 st.caption(
     f"Motoboys são {formatar_pct(len(motoboys) / len(clientes), 0)} dos clientes, mas fazem "
     f"{formatar_pct(motoboys.gasto_12m.sum() / clientes.gasto_12m.sum(), 0)} do gasto dos "
     "clientes cadastrados nos últimos 12 meses."
+)
+
+# ---- Frequência x gasto ----
+secao(
+    "Visitas × gasto de cada cliente",
+    "Cada ponto é um cliente, nos 24 meses de histórico.",
+)
+pontos = clientes.assign(
+    x=clientes.qtd_visitas,
+    y=clientes.gasto_total.astype(float),
+    texto=[
+        f"<b>{nome}</b><br>{tipo} · {visitas} visitas<br>Gasto: {formatar_moeda(total)}"
+        for nome, tipo, visitas, total in zip(
+            clientes.nome, clientes.perfil, clientes.qtd_visitas, clientes.gasto_total, strict=True
+        )
+    ],
+)
+pontos = pontos[pontos.y > 0]  # a escala logarítmica não tem zero
+fig = dispersao({p: pontos[pontos.perfil == p] for p in ordem_perfis}, log_y=True)
+fig.update_yaxes(tickprefix="R$ ", tickformat=",.0f")
+fig.update_xaxes(title="visitas")
+resumo_visitas = (
+    pontos.groupby("perfil")
+    .agg(visitas=("x", "median"), gasto=("y", "median"), maior=("y", "max"))
+    .reindex(ordem_perfis)
+)
+mostrar(
+    fig,
+    pd.DataFrame(
+        {
+            "Perfil": ordem_perfis,
+            "Visitas (mediana)": resumo_visitas.visitas.map(formatar_numero).tolist(),
+            "Gasto (mediana)": resumo_visitas.gasto.map(formatar_moeda).tolist(),
+            "Maior gasto": resumo_visitas.maior.map(formatar_moeda).tolist(),
+        }
+    ),
+)
+st.caption(
+    "O eixo do gasto é logarítmico: cada marca vale 10 vezes a anterior. Mediana = o cliente do "
+    "meio da fila: metade gasta mais, metade gasta menos."
+)
+
+# ---- Intervalo entre visitas ----
+secao(
+    "De quanto em quanto tempo o cliente volta",
+    "Clientes por intervalo médio entre visitas, em faixas de 10 dias (2+ visitas).",
+)
+LIMITE_DIAS = 200
+com_intervalo = clientes[clientes.intervalo_medio_dias.notna()]
+no_grafico = com_intervalo[com_intervalo.intervalo_medio_dias < LIMITE_DIAS]
+fig = histograma(
+    {p: no_grafico[no_grafico.perfil == p].intervalo_medio_dias.tolist() for p in ordem_perfis},
+    inicio=0,
+    fim=LIMITE_DIAS,
+    passo=10,
+    sufixo=" dias",
+)
+fig.update_xaxes(dtick=50)
+faixa = (no_grafico.intervalo_medio_dias // 10 * 10).astype(int)
+por_faixa = pd.crosstab(faixa, no_grafico.perfil).reindex(columns=ordem_perfis, fill_value=0)
+por_faixa.insert(0, "Intervalo", [f"{f} a {f + 9} dias" for f in por_faixa.index])
+mostrar(fig, por_faixa)
+mediana = com_intervalo.groupby("perfil").intervalo_medio_dias.median()
+st.caption(
+    f"São dois públicos: motoboys voltam a cada {formatar_numero(mediana['Motoboy'])} dias e o uso "
+    f"pessoal a cada {formatar_numero(mediana['Uso pessoal'])}. Foi essa diferença que permitiu "
+    f"descobrir o perfil. {len(com_intervalo) - len(no_grafico)} clientes com intervalo de "
+    f"{LIMITE_DIAS}+ dias ficam fora do gráfico."
 )
 
 # ---- Lista de retorno ----

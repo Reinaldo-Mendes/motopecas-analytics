@@ -1,8 +1,9 @@
 """Vendas e margem: evolução mensal, margem, descontos, formas de pagamento e sazonalidade."""
 
+import pandas as pd
 import streamlit as st
 
-from componentes import cabecalho, secao
+from componentes import cabecalho, escolher_grafico, grafico_faturamento, secao
 from dados import calcular, consultar
 from diagnostico import resumo_descontos, resumo_recebimentos
 from formatacao import (
@@ -13,7 +14,17 @@ from formatacao import (
     formatar_numero,
     formatar_pct,
 )
-from graficos import NEUTRO, SERIES, barras_empilhadas, barras_horizontais, linha, mostrar
+from graficos import (
+    NEUTRO,
+    SERIES,
+    barras_horizontais,
+    cascata,
+    dispersao,
+    linha,
+    mapa_de_calor,
+    mostrar,
+    roscas,
+)
 
 cabecalho("Vendas e margem", "Quanto entra, quanto sobra e o que come a margem no caminho.")
 
@@ -75,23 +86,77 @@ col2.metric(
 )
 
 # ---- Evolução ----
-secao("Faturamento por mês", "Barras claras = mês incompleto.")
+secao("Faturamento por mês", "Mês incompleto: barra clara; nas linhas, fica de fora.")
 rotulos = [formatar_mes(m) for m in fat.mes]
 mostrar(
-    barras_empilhadas(
-        rotulos,
-        {
-            "Peças no balcão": fat.pecas_balcao.tolist(),
-            "Peças na oficina": fat.pecas_oficina.tolist(),
-            "Mão de obra": fat.mao_de_obra.tolist(),
-        },
-        completos=fat.mes_completo.tolist(),
-    ),
+    grafico_faturamento(fat, "grafico_faturamento_vendas"),
     fat.assign(
         Mês=rotulos,
         Faturamento=fat.faturamento.map(formatar_moeda),
         **{"Lucro bruto": fat.lucro_bruto.map(formatar_moeda)},
     )[["Mês", "Faturamento", "Lucro bruto"]],
+)
+
+secao("De onde vem o faturamento", "No período escolhido.")
+origem = itens.groupby("origem").receita.sum()
+partes = {
+    "Peças no balcão": float(origem.get("Balcão", 0)),
+    "Peças na oficina": float(origem.get("Oficina", 0)),
+    "Mão de obra": float(mao),
+}
+total_partes = sum(partes.values())
+if escolher_grafico(["Pizza", "Barras"], "grafico_origem") == "Barras":
+    fig = barras_horizontais(
+        list(partes),
+        list(partes.values()),
+        "Faturamento",
+        textos=[
+            f"{formatar_moeda_curta(v)} ({formatar_pct(v / total_partes, 0)})"
+            for v in partes.values()
+        ],
+    )
+    fig.update_layout(margin={"r": 120})  # rótulo com valor e % é mais largo que o normal
+else:
+    fig = roscas({formatar_moeda_curta(total_partes): partes}, formato="R$ %{value:,.0f}")
+mostrar(
+    fig,
+    pd.DataFrame(
+        {
+            "Origem": list(partes),
+            "Faturamento": [formatar_moeda(v) for v in partes.values()],
+            "% do total": [formatar_pct(v / total_partes) for v in partes.values()],
+        }
+    ),
+)
+
+# ---- Cascata (sempre 12 meses) ----
+secao(
+    "Do preço cheio ao que sobra",
+    "Últimos 12 meses. Não inclui salários, aluguel e impostos (não estão no sistema).",
+)
+resultado = consultar("SELECT * FROM analise.cascata_resultado").iloc[0].astype(float)
+etapas = [
+    ("Preço cheio", resultado.preco_cheio, True),
+    ("Descontos", -resultado.descontos, False),
+    ("Faturamento", resultado.faturamento, True),
+    ("Custo das peças", -resultado.custo_pecas, False),
+    ("Lucro bruto", resultado.lucro_bruto, True),
+    ("Taxas (estimadas)", -resultado.taxas, False),
+    ("Sobra", resultado.sobra, True),
+]
+mostrar(
+    cascata(etapas, [formatar_moeda(v, 0) for _, v, _ in etapas]),
+    pd.DataFrame(
+        {
+            "Etapa": [nome for nome, _, _ in etapas],
+            "Valor": [formatar_moeda(v) for _, v, _ in etapas],
+            "% do faturamento": [formatar_pct(v / resultado.faturamento) for _, v, _ in etapas],
+        }
+    ),
+)
+st.caption(
+    f"De cada 100 reais faturados, sobram {resultado.sobra / resultado.faturamento * 100:.0f} "
+    "para pagar as despesas fixas."
 )
 
 secao("Margem das peças por mês")
@@ -143,6 +208,49 @@ st.caption(
     f"{maior.categoria} responde por {formatar_pct(maior.participacao, 0)} da receita com margem "
     f"de {formatar_pct(maior.margem_pct, 0)}. Revisar preço ou fornecedor dessa categoria "
     "mexe mais no lucro do que qualquer outra."
+)
+
+# ---- Giro x margem (sempre 12 meses) ----
+secao(
+    "Giro × margem de cada item",
+    "Últimos 12 meses. Cada ponto é um SKU (Stock Keeping Unit, o código do item). "
+    "Quanto mais à direita, mais vende; quanto mais alto, mais margem deixa.",
+)
+skus = consultar("SELECT * FROM analise.estoque WHERE receita_12m > 0")
+skus["margem_pct"] = skus.margem_12m.astype(float) / skus.receita_12m.astype(float)
+margem_media = float(skus.margem_12m.sum() / skus.receita_12m.sum())
+skus = skus.assign(
+    x=skus.receita_12m.astype(float),
+    y=skus.margem_pct * 100,
+    texto=[
+        f"<b>{d}</b><br>Receita: {formatar_moeda(r)}<br>Margem: {formatar_pct(m)}"
+        for d, r, m in zip(skus.descricao, skus.receita_12m, skus.margem_pct, strict=True)
+    ],
+)
+revisar = (skus.classe_abc == "A") & (skus.margem_pct < margem_media)
+fig = dispersao(
+    {"Demais itens": skus[~revisar], "Curva A com margem abaixo da média": skus[revisar]},
+    cores=[NEUTRO, SERIES[1]],
+    log_x=True,
+)
+fig.add_hline(y=margem_media * 100, line={"color": NEUTRO, "width": 1, "dash": "dot"})
+fig.update_xaxes(tickprefix="R$ ", tickformat=",.0f")
+fig.update_yaxes(ticksuffix="%", rangemode="tozero")
+lista_revisar = skus[revisar].sort_values("receita_12m", ascending=False)
+mostrar(
+    fig,
+    lista_revisar.assign(
+        Item=lista_revisar.descricao,
+        Categoria=lista_revisar.categoria,
+        Margem=lista_revisar.margem_pct.map(formatar_pct),
+        **{"Receita 12 meses": lista_revisar.receita_12m.map(formatar_moeda)},
+    )[["Item", "Categoria", "Receita 12 meses", "Margem"]],
+)
+st.caption(
+    f"Linha pontilhada: margem média ({formatar_pct(margem_media)}). Os {revisar.sum()} itens em "
+    f"laranja fazem {formatar_pct(skus[revisar].x.sum() / skus.x.sum(), 0)} da receita e deixam "
+    "menos que a média: são os primeiros a renegociar com o fornecedor. "
+    "O eixo da receita é logarítmico: cada marca vale 10 vezes a anterior."
 )
 
 # ---- Descontos (sempre 12 meses) ----
@@ -222,8 +330,21 @@ col2.metric(
     delta_arrow="off",
     border=True,
 )
-mostrar(
-    barras_horizontais(
+if escolher_grafico(["Barras", "Pizza"], "grafico_pagamento") == "Pizza":
+    fig = roscas(
+        {
+            formatar_moeda_curta(recebimentos.faturamento.sum()): dict(
+                zip(
+                    recebimentos.forma_pagamento,
+                    recebimentos.faturamento.astype(float),
+                    strict=True,
+                )
+            )
+        },
+        formato="R$ %{value:,.0f}",
+    )
+else:
+    fig = barras_horizontais(
         recebimentos.forma_pagamento.tolist(),
         (recebimentos.participacao * 100).tolist(),
         "Participação no faturamento",
@@ -232,7 +353,9 @@ mostrar(
             f"{formatar_pct(p, 0)} · taxa {formatar_moeda_curta(c)}"
             for p, c in zip(recebimentos.participacao, recebimentos.custo_estimado, strict=True)
         ],
-    ),
+    )
+mostrar(
+    fig,
     recebimentos.assign(
         Forma=recebimentos.forma_pagamento,
         Documentos=recebimentos.qtd_documentos.map(formatar_numero),
@@ -258,6 +381,40 @@ mostrar(
 )
 
 # ---- Sazonalidade ----
+secao(
+    "Quando cada categoria vende mais",
+    "Venda por dia aberto contra a média da própria categoria, nos 24 meses.",
+)
+sazonal = consultar("SELECT * FROM analise.sazonalidade_categoria")
+# pivot: cada mês vira uma coluna (como um Map<Categoria, Map<Mes, Valor>> em Java)
+matriz = sazonal.pivot(index="categoria", columns="mes_ano", values="variacao").astype(float) * 100
+matriz = matriz.reindex(columns=range(1, 13))
+matriz.columns = MESES_ABREV
+if escolher_grafico(["Mapa de calor", "Linhas"], "grafico_sazonalidade") == "Linhas":
+    escolhida = st.selectbox("Categoria", matriz.index.tolist(), key="categoria_sazonalidade")
+    fig = linha(
+        MESES_ABREV, matriz.loc[escolhida].tolist(), escolhida, formato_y="+,.0f", sufixo="%"
+    )
+    fig.add_hline(y=0, line={"color": NEUTRO, "width": 1, "dash": "dot"})  # 0 = a média
+    # mesma escala em todas: ao trocar de categoria, dá para comparar a altura das linhas
+    fig.update_yaxes(range=[matriz.min().min() - 10, matriz.max().max() + 10])
+    explicacao = "Linha pontilhada = média da categoria. A escala é a mesma em todas."
+else:
+    fig = mapa_de_calor(matriz, "%{z:+.0f}% em relação à média", divergente=True, limite=40)
+    explicacao = (
+        "Azul = acima da média; vermelho = abaixo. A cor é máxima a partir de 40% de diferença."
+    )
+mostrar(
+    fig,
+    matriz.map(lambda v: f"{v:+.0f}%").rename_axis("Categoria").reset_index(),
+)
+pico = sazonal.loc[sazonal.variacao.idxmax()]
+st.caption(
+    f"{explicacao} "
+    f"O maior pico é de {pico.categoria.lower()} em {MESES_ABREV[int(pico.mes_ano) - 1]}: "
+    f"{formatar_pct(pico.variacao, 0)} acima da média da categoria."
+)
+
 secao("Pneus: efeito da época de chuva")
 pneus = consultar("""
     SELECT month(data) AS mes, sum(receita) / count(DISTINCT date_trunc('month', data)) AS media

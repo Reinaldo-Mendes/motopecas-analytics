@@ -373,7 +373,8 @@ def test_faturamento_mensal_soma_o_total(con):
 def test_fator_de_epoca_exige_os_dois_anos():
     """Banco mínimo de 2 anos, 1 un. por dia, até 26/11/26 (todo dia aberto).
 
-    "Pico" vende 2 un. por dia em dezembro nos dois anos; "Acaso", só no segundo.
+    "Pico" vende 2 un. por dia em dezembro nos dois anos; "Acaso", só no segundo. "Queda" e
+    "Filtros" vendem 1 por dia, mas nada em dezembro; "Filtros" é categoria que só aumenta.
     Pico: média (365 + 31) / 365 = 1,0849; dezembro = 2 / 1,0849 = 1,8434 (os outros meses ficam
     7,8% abaixo, menos que os 15% mínimos -> fator 1).
     Próximos 30 dias = 4 de novembro + 26 de dezembro -> (4 + 26 x 1,8434) / 30 = 1,7310.
@@ -383,10 +384,14 @@ def test_fator_de_epoca_exige_os_dois_anos():
         CREATE SCHEMA analise;
         CREATE TABLE analise.itens_vendidos AS
         SELECT categoria, d::DATE AS data,
-            CASE WHEN month(d) = 12 AND (categoria = 'Pico' OR d > DATE '2025-11-26')
-                THEN 2 ELSE 1 END AS quantidade
+            CASE
+                WHEN month(d) <> 12 THEN 1
+                WHEN categoria IN ('Queda', 'Filtros') THEN 0
+                WHEN categoria = 'Pico' OR d > DATE '2025-11-26' THEN 2
+                ELSE 1
+            END AS quantidade
         FROM range(DATE '2024-11-27', DATE '2026-11-27', INTERVAL 1 DAY) AS t(d),
-            (VALUES ('Pico'), ('Acaso')) AS c(categoria);
+            (VALUES ('Pico'), ('Acaso'), ('Queda'), ('Filtros')) AS c(categoria);
         CREATE VIEW analise.dias_abertos AS SELECT DISTINCT data FROM analise.itens_vendidos;
         CREATE VIEW analise.referencia AS
         SELECT max(data) AS data_referencia, min(data) AS data_inicial FROM analise.itens_vendidos;
@@ -394,12 +399,15 @@ def test_fator_de_epoca_exige_os_dois_anos():
         SELECT 'S-' || categoria AS sku, categoria, 'A' AS classe_abc, 'Ok' AS situacao,
             35 AS estoque_atual, 5 AS estoque_minimo, 90 AS qtd_vendida_90d, 10.0 AS custo,
             1000 AS receita_12m
-        FROM (VALUES ('Pico'), ('Acaso')) AS c(categoria);
+        FROM (VALUES ('Pico'), ('Acaso'), ('Queda'), ('Filtros')) AS c(categoria);
     """)
     con.execute((PASTA_SQL / "11_compras.sql").read_text(encoding="utf-8"))
     ajustes = dict(con.execute("SELECT categoria, ajuste FROM analise.ajuste_epoca").fetchall())
     assert ajustes["Pico"] == pytest.approx(1.7310, abs=0.0001)
     assert ajustes["Acaso"] == 1
+    # Queda: dezembro com fator 0 -> só os 4 dias de novembro contam: 4 / 30.
+    assert ajustes["Queda"] == pytest.approx(4 / 30)
+    assert ajustes["Filtros"] == 1  # mesma queda, mas a categoria só aumenta
     # Pico: 1 un./dia x 30 x 1,731 = 51,9 -> 52 - 35 = 17 un. e dura 35 / 1,731 = 20 dias.
     # Acaso: 30 un. em 30 dias, com 35 no estoque -> não precisa comprar.
     compras = con.execute(
@@ -412,6 +420,8 @@ def test_ajuste_de_epoca_encontra_o_dezembro_dos_acessorios(con):
     ajustes = dict(con.execute("SELECT categoria, ajuste FROM analise.ajuste_epoca").fetchall())
     assert 1.6 < ajustes["Acessórios"] < 2.4
     assert all(0.7 < a < 1.3 for c, a in ajustes.items() if c != "Acessórios")
+    # nos dados, óleo e filtros cairiam: sem a regra, o teste abaixo falharia
+    assert ajustes["Óleo e lubrificantes"] == ajustes["Filtros"] == 1
 
 
 def test_sem_dois_anos_de_historico_nao_ha_ajuste(cenario):

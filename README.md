@@ -76,8 +76,9 @@ Os arquivos SQL rodam em ordem numérica:
 - `10_metricas_graficos.sql`: movimento da oficina por dia da semana, sazonalidade por categoria e
   a cascata do resultado (do preço cheio ao que sobra).
 - `11_compras.sql`: compra sugerida da curva A para 30 dias de venda, ajustada pela época do ano.
-  O ajuste só vale quando o efeito se repete nos dois anos de histórico, pelo menor dos dois; as
-  premissas ficam em `analise.premissas_compra`.
+  O ajuste só vale quando o efeito se repete nos dois anos de histórico, pelo menor dos dois; em
+  óleo e filtros, só aumenta a compra. Premissas em `analise.premissas_compra` e
+  `analise.categorias_so_aumentam`.
 
 As métricas usam como "hoje" a última data com movimento nos dados, não o relógio do
 computador, então os números não mudam conforme o dia em que o dashboard é aberto.

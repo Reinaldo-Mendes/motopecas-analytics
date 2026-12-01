@@ -8,6 +8,12 @@ CREATE OR REPLACE VIEW analise.premissas_compra AS
 SELECT 30 AS dias, 0.15 AS variacao_minima;
 
 
+-- PREMISSA: categorias essenciais, em que a época do ano só pode AUMENTAR a compra. Faltar óleo
+-- ou filtro custa mais (a troca de óleo traz o cliente todo mês) do que sobrar um pouco.
+CREATE OR REPLACE VIEW analise.categorias_so_aumentam AS
+SELECT * FROM (VALUES ('Óleo e lubrificantes'), ('Filtros')) AS t(categoria);
+
+
 -- Fator de cada categoria em cada mês do ano (1 = mês normal; 1,98 = vende 98% a mais).
 -- Com 24 meses há só duas observações por mês, e um pico isolado pode ser acaso. Por isso o
 -- fator só vale se o mês fugiu da média para o MESMO LADO nos DOIS anos, passando da variação
@@ -94,8 +100,14 @@ medias AS (
          WHERE x.categoria = f.categoria) AS passado
     FROM (SELECT DISTINCT categoria FROM analise.fator_epoca) AS f
 )
-SELECT categoria, coalesce(futuro / nullif(passado, 0), 1) AS ajuste
-FROM medias;
+SELECT
+    m.categoria,
+    CASE
+        WHEN s.categoria IS NOT NULL THEN greatest(coalesce(m.futuro / nullif(m.passado, 0), 1), 1)
+        ELSE coalesce(m.futuro / nullif(m.passado, 0), 1)
+    END AS ajuste
+FROM medias AS m
+LEFT JOIN analise.categorias_so_aumentam AS s USING (categoria);
 
 
 -- O que comprar da curva A.

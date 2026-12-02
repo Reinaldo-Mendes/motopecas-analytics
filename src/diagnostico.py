@@ -469,3 +469,99 @@ def principais_achados(con: duckdb.DuckDBPyConnection) -> list[Achado]:
             )
         )
     return achados
+
+
+def resumo_geral(con: duckdb.DuckDBPyConnection) -> dict:
+    """Números do resumo do negócio: últimos 12 meses (365 dias) contra os 12 anteriores.
+
+    A comparação só sai com dois anos completos de histórico; senão, `faturamento_anterior` é
+    None. Lucro bruto = faturamento menos o custo das peças (a mão de obra entra inteira).
+    """
+    vendas = consultar_linha(
+        con,
+        """
+        WITH movimento AS (
+            SELECT data, receita, custo_total AS custo, origem FROM analise.itens_vendidos
+            UNION ALL
+            SELECT data_abertura, valor_mao_obra, 0, 'Mão de obra'
+            FROM analise.ordens_concluidas
+        ),
+        periodo AS (
+            SELECT
+                m.*,
+                CASE
+                    WHEN m.data > r.data_referencia - 365 THEN 'atual'
+                    WHEN m.data > r.data_referencia - 730
+                        AND r.data_inicial <= r.data_referencia - 729 THEN 'anterior'
+                END AS periodo
+            FROM movimento AS m
+            CROSS JOIN analise.referencia AS r
+        )
+        SELECT
+            sum(receita) FILTER (WHERE periodo = 'atual') AS faturamento_12m,
+            sum(receita - custo) FILTER (WHERE periodo = 'atual') AS lucro_12m,
+            sum(receita) FILTER (WHERE periodo = 'anterior') AS faturamento_anterior,
+            sum(receita) FILTER (WHERE periodo = 'atual' AND origem = 'Balcão')
+                / sum(receita) FILTER (WHERE periodo = 'atual') AS pct_balcao,
+            sum(receita) FILTER (WHERE periodo = 'atual' AND origem = 'Oficina')
+                / sum(receita) FILTER (WHERE periodo = 'atual') AS pct_pecas_oficina,
+            sum(receita) FILTER (WHERE periodo = 'atual' AND origem = 'Mão de obra')
+                / sum(receita) FILTER (WHERE periodo = 'atual') AS pct_mao_de_obra
+        FROM periodo
+    """,
+    )
+    clientes = consultar_linha(
+        con,
+        """
+        SELECT
+            count(*) FILTER (WHERE status = 'Ativo') AS clientes_ativos,
+            count(*) AS clientes_total,
+            count(*) FILTER (WHERE segmento = 'Campeões') AS qtd_campeoes,
+            sum(gasto_12m) FILTER (WHERE segmento = 'Campeões') / sum(gasto_12m)
+                AS pct_gasto_campeoes,
+            count(*) FILTER (WHERE segmento = 'Não pode perder'
+                             AND dias_desde_ultima_visita <= 365) AS qtd_nao_pode_perder
+        FROM analise.clientes_rfm
+    """,
+    )
+    return vendas | clientes  # junta os dois dicionários, como putAll() de um Map em Java
+
+
+def junto(valor: str) -> str:
+    """'R$ 43,3 mil' com espaços que não quebram: o valor nunca fica partido entre duas linhas."""
+    return valor.replace(" ", "\u00a0")
+
+
+def textos_resumo(geral: dict, achados: list[Achado], qtd_achados: int = 3) -> list[str]:
+    """Frases curtas do resumo do negócio (markdown), para o dono ler em 30 segundos."""
+    crescimento = ""
+    if geral["faturamento_anterior"]:
+        v = geral["faturamento_12m"] / geral["faturamento_anterior"] - 1
+        crescimento = (
+            f", {formatar_pct(abs(v), 0)} {'a mais' if v >= 0 else 'a menos'} que nos 12 meses "
+            "anteriores"
+        )
+    faturamento = junto(formatar_moeda_curta(geral["faturamento_12m"]))
+    lucro = junto(formatar_moeda_curta(geral["lucro_12m"]))
+    textos = [
+        f"**Vendas:** {faturamento} faturados nos últimos 12 meses{crescimento}. Sobraram "
+        f"{lucro} de lucro bruto (faturamento menos o custo das peças).",
+        f"**De onde vem:** {formatar_pct(geral['pct_balcao'], 0)} do balcão, "
+        f"{formatar_pct(geral['pct_pecas_oficina'], 0)} de peças usadas na oficina e "
+        f"{formatar_pct(geral['pct_mao_de_obra'], 0)} de mão de obra.",
+        f"**Clientes:** {formatar_numero(geral['clientes_ativos'])} ativos. Os "
+        f"{formatar_numero(geral['qtd_campeoes'])} melhores "
+        f"({formatar_pct(geral['qtd_campeoes'] / geral['clientes_total'], 0)} dos clientes) "
+        f"fazem {formatar_pct(geral['pct_gasto_campeoes'], 0)} do gasto dos cadastrados"
+        + (
+            f", e {formatar_numero(geral['qtd_nao_pode_perder'])} clientes que gastavam bem "
+            "pararam de vir."
+            if geral["qtd_nao_pode_perder"]
+            else "."
+        ),
+    ]
+    prioridades = [a for a in achados if a.tipo != "info"][:qtd_achados]
+    if prioridades:
+        itens = [f"{a.tema.lower()} ({junto(a.valor)})" for a in prioridades]
+        textos.append(f"**Onde agir primeiro:** {juntar(itens)}. Detalhes nos cartões abaixo.")
+    return textos

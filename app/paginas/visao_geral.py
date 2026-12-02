@@ -1,4 +1,4 @@
-"""Visão geral: KPIs do último mês completo, o que fazer na semana e os achados do diagnóstico."""
+"""Visão geral: resumo do negócio, KPIs do último mês, o que fazer na semana e os achados."""
 
 import streamlit as st
 
@@ -8,8 +8,10 @@ from diagnostico import (
     principais_achados,
     resumo_clientes,
     resumo_estoque,
+    resumo_geral,
     resumo_meses,
     resumo_troca_oleo,
+    textos_resumo,
 )
 from formatacao import (
     formatar_data,
@@ -28,6 +30,13 @@ cabecalho(
     f"{formatar_data(ref.data_referencia)}",
 )
 st.badge("Loja e dados fictícios", icon=":material/science:", color="gray")
+
+# ---- Resumo do negócio: o que o dono precisa saber antes de qualquer gráfico ----
+achados = calcular("principais_achados", principais_achados)
+geral = calcular("resumo_geral", resumo_geral)
+secao("Resumo do negócio", "O que os dados mostram, em 30 segundos.")
+with st.container(border=True):
+    st.markdown("\n".join(f"- {texto}" for texto in textos_resumo(geral, achados)))
 
 # ---- KPIs do último mês completo, com a tendência dos últimos 12 meses ----
 meses = calcular("resumo_meses", resumo_meses)
@@ -109,7 +118,6 @@ with st.container(border=True):
     )
 
 # ---- Achados ----
-achados = calcular("principais_achados", principais_achados)
 com_impacto = [a for a in achados if a.tipo != "info"]
 contexto = [a for a in achados if a.tipo == "info"]
 secao("Onde está o dinheiro", "Do maior impacto em R$ para o menor.")

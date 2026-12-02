@@ -9,8 +9,10 @@ import pytest
 from diagnostico import (
     principais_achados,
     resumo_estoque,
+    resumo_geral,
     resumo_meses,
     resumo_troca_oleo,
+    textos_resumo,
     troca_oleo_semana,
 )
 from formatacao import (
@@ -86,3 +88,47 @@ def test_troca_de_oleo_da_semana(con):
     assert len(lista) == resumo["qtd_esta_semana"] + resumo["qtd_atrasada"]
     assert all(-15 <= c["dias_para_troca"] <= 7 for c in lista)
     assert len(troca_oleo_semana(con, limite=3)) == 3
+
+
+def test_resumo_geral_bate_com_o_faturamento_mensal(con):
+    """Os dados têm exatamente 2 anos: os dois períodos de 12 meses somam o faturamento todo."""
+    geral = resumo_geral(con)
+    total = con.execute("SELECT sum(faturamento) FROM analise.faturamento_mensal").fetchone()[0]
+    assert geral["faturamento_12m"] + geral["faturamento_anterior"] == pytest.approx(total)
+    origens = geral["pct_balcao"] + geral["pct_pecas_oficina"] + geral["pct_mao_de_obra"]
+    assert origens == pytest.approx(1)
+    assert 0 < geral["lucro_12m"] < geral["faturamento_12m"]
+
+
+def test_textos_do_resumo(con):
+    textos = textos_resumo(resumo_geral(con), principais_achados(con))
+    assert [t.split(":**")[0] for t in textos] == [
+        "**Vendas",
+        "**De onde vem",
+        "**Clientes",
+        "**Onde agir primeiro",
+    ]
+    assert "a mais que nos 12 meses anteriores" in textos[0]
+    assert not any("None" in t or "nan" in t for t in textos)
+
+
+def test_resumo_sem_dois_anos_nao_compara():
+    geral = {
+        "faturamento_12m": 1000,
+        "lucro_12m": 400,
+        "faturamento_anterior": None,
+        "pct_balcao": 0.6,
+        "pct_pecas_oficina": 0.3,
+        "pct_mao_de_obra": 0.1,
+        "clientes_ativos": 10,
+        "clientes_total": 20,
+        "qtd_campeoes": 4,
+        "pct_gasto_campeoes": 0.5,
+        "qtd_nao_pode_perder": 0,
+    }
+    textos = textos_resumo(geral, [])
+    assert textos[0].startswith(
+        "**Vendas:** R$\u00a01,0\u00a0mil faturados nos últimos 12 meses. Sobraram"
+    )
+    assert textos[2].endswith("fazem 50% do gasto dos cadastrados.")
+    assert len(textos) == 3  # sem achados, sem a linha "Onde agir primeiro"

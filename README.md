@@ -103,7 +103,7 @@ explicando cada gráfico. `app/Home.py` monta o menu (`st.navigation`) e as pág
 
 | Página | O que responde |
 |---|---|
-| Visão geral | Como foi o último mês, o que fazer esta semana e os achados em cartões, do maior impacto em R$ para o menor |
+| Visão geral | Resumo do negócio em 4 frases (vendas, origem, clientes e onde agir primeiro), como foi o último mês, o que fazer esta semana e os achados em cartões, do maior impacto em R$ para o menor |
 | Estoque | Dinheiro parado, itens em falta, o que comprar, mapa do estoque (treemap), curva ABC com a compra sugerida e estoque x motos atendidas |
 | Vendas e margem | Faturamento e sua origem, cascata do resultado, margem, giro × margem por item, sazonalidade, descontos sem critério, custo das formas de pagamento e chuva x pneus |
 | Oficina | Volume de OS, dia da semana mais cheio, orçamentos recusados, produção e prazo por mecânico, serviços e venda casada |

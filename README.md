@@ -139,7 +139,10 @@ preencher a **planilha modelo** (uma aba de instruções e uma aba por tabela).
   exato ("Concluída", "Cancelada", "Em andamento"). Quando o sistema escreve de outro jeito, o
   app sugere a tradução pelo pedaço da palavra ("Finalizada" e "OS Fechada" = Concluída;
   "Orçamento recusado" = Cancelada; "Aguardando peça" = Em andamento) e pede para a pessoa
-  decidir o que não reconhece. As regras ficam em `TRADUCOES`, em `src/planilha.py`.
+  decidir o que não reconhece. O mesmo vale para a **forma de pagamento**, que define a taxa
+  estimada ("Crédito 3x" = Cartão de crédito; "Espécie" = Dinheiro; "Crediário" e "Cheque" =
+  Outra, sem taxa; "Cartão" sozinho fica para a pessoa decidir). As regras ficam em
+  `TRADUCOES`, em `src/planilha.py`.
 - **CSV de qualquer sistema:** o separador (`;`, `,` ou tab) e a codificação dos acentos são
   descobertos sozinhos.
 - **Colunas opcionais** (desconto, forma de pagamento, categoria, status da OS...) recebem um
@@ -203,5 +206,4 @@ uv export --no-dev --no-hashes --no-emit-project --format requirements-txt -o re
 
 - Migrar as transformações SQL para dbt
 - Conectar a uma exportação real de ERP (Bling, Tiny) no lugar do gerador
-- Dados enviados: formatos prontos de ERPs conhecidos (Bling, Tiny) e tradução das formas de
-  pagamento ("Crédito" = "Cartão de crédito"), que definem a taxa estimada
+- Dados enviados: formatos prontos de ERPs conhecidos (Bling, Tiny)

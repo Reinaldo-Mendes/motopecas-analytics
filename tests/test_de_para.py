@@ -7,6 +7,7 @@ from streamlit.testing.v1 import AppTest
 
 from planilha import (
     ABAS,
+    POR_COLUNA,
     TRADUCOES,
     aplicar_de_para,
     conferir_banco,
@@ -271,3 +272,73 @@ def test_status_desconhecido_pede_traducao(recortes):
     assert (tabelas["ordens_servico"].status == "Cancelada").sum() == (
         recortes["ordens_servico"].status == "Cancelada"
     ).sum()
+
+
+# ---- Tradução das formas de pagamento ----
+PAGAMENTO_DO_ERP = {
+    "Cartão de crédito": "Crédito 3x",
+    "Cartão de débito": "Débito",
+    "PIX": "Pix",
+    "Dinheiro": "Espécie",
+    "Boleto 28 dias": "Boleto",
+}
+
+
+def com_pagamento(recortes, troca: dict[str, str]):
+    """As tabelas da demonstração com a forma de pagamento escrita de outro jeito."""
+    folhas = {aba.titulo: recortes[aba.tabela].copy() for aba in ABAS}
+    for titulo in ("Vendas", "Ordens de serviço"):
+        folhas[titulo]["forma_pagamento"] = folhas[titulo].forma_pagamento.map(
+            lambda f: troca.get(f, f)
+        )
+    abas = {aba.tabela: aba.titulo for aba in ABAS}
+    colunas = {aba.tabela: {c.nome: c.nome for c in aba.colunas} for aba in ABAS}
+    return folhas, abas, colunas
+
+
+@pytest.mark.parametrize(
+    ("valor", "opcao"),
+    [
+        ("Cartão Crédito", "Cartão de crédito"),
+        ("CREDITO 3X", "Cartão de crédito"),
+        ("Cartão de Débito Maestro", "Cartão de débito"),
+        ("PIX QR Code", "PIX"),
+        ("Transferência", "PIX"),
+        ("Espécie", "Dinheiro"),
+        ("Boleto 30 dias", "Boleto 28 dias"),
+        ("Crediário", "Outra"),  # crediário da loja não é cartão de crédito
+        ("Cheque", "Outra"),
+        ("Cartão", None),  # crédito ou débito? a pessoa decide
+    ],
+)
+def test_sugestao_de_forma_de_pagamento(valor, opcao):
+    traducao = POR_COLUNA["vendas.forma_pagamento"]
+    assert sugerir_traducao(traducao, [valor]) == {valor: opcao}
+
+
+def test_pagamento_traduzido_da_as_mesmas_taxas(recortes):
+    folhas, abas, colunas = com_pagamento(recortes, PAGAMENTO_DO_ERP)
+    tabelas, problemas = aplicar_de_para(folhas, abas, colunas)
+    assert problemas == []
+    enviado, direto = montar_banco(tabelas), montar_banco(recortes)
+    sql = "SELECT * FROM analise.recebimentos ORDER BY forma_pagamento"
+    assert enviado.execute(sql).fetchall() == direto.execute(sql).fetchall()
+
+
+def test_pagamento_ambiguo_pede_traducao_e_vazio_vira_nao_informado(recortes):
+    folhas, abas, colunas = com_pagamento(recortes, {"Cartão de crédito": "Cartão"})
+    folhas["Vendas"].loc[folhas["Vendas"].index[:3], "forma_pagamento"] = None
+    _, problemas = aplicar_de_para(folhas, abas, colunas)
+    assert problemas == [
+        "Em **Formas de pagamento das vendas**, diga o que significa: 'Cartão'.",
+        "Em **Formas de pagamento das OS**, diga o que significa: 'Cartão'.",
+    ]
+    escolha = {"Cartão": "Cartão de crédito"}
+    tabelas, problemas = aplicar_de_para(
+        folhas,
+        abas,
+        colunas,
+        {"vendas.forma_pagamento": escolha, "ordens_servico.forma_pagamento": escolha},
+    )
+    assert problemas == []
+    assert (tabelas["vendas"].forma_pagamento == "Não informado").sum() == 3

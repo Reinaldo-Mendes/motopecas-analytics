@@ -71,7 +71,10 @@ SELECT * FROM (VALUES
     ('Dinheiro', 0.0, 0.00),
     ('Cartão de débito', 0.014, 0.00),
     ('Cartão de crédito', 0.032, 0.00),
-    ('Boleto 28 dias', 0.0, 3.50)
+    ('Boleto 28 dias', 0.0, 3.50),
+    -- Dados enviados pelo visitante: forma sem taxa conhecida ou coluna ausente no arquivo
+    ('Outra', 0.0, 0.00),
+    ('Não informado', 0.0, 0.00)
 ) AS t(forma_pagamento, taxa_pct, taxa_fixa);
 
 

@@ -495,6 +495,25 @@ class Traducao:
         return f"{self.tabela}.{self.coluna}"
 
 
+# Os nomes de analise.premissas_pagamento (08_metricas_comercial.sql), que definem a taxa de
+# cada forma. "Outra" = sem taxa conhecida (cheque, crediário, vale...).
+FORMAS_PAGAMENTO = (
+    "Dinheiro",
+    "PIX",
+    "Cartão de débito",
+    "Cartão de crédito",
+    "Boleto 28 dias",
+    "Outra",
+)
+RAIZES_PAGAMENTO = (
+    (r"crediario|cheque|vale|convenio|fiado|permuta|carteira", "Outra"),  # antes de "credito"
+    (r"debit", "Cartão de débito"),
+    (r"credit|parcelad|\bcc\b", "Cartão de crédito"),
+    (r"\bpix\b|transfer|\bted\b|deposito", "PIX"),
+    (r"boleto", "Boleto 28 dias"),
+    (r"dinheiro|especie|a vista|avista|cash", "Dinheiro"),
+)
+
 TRADUCOES = (
     Traducao(
         "ordens_servico",
@@ -509,6 +528,19 @@ TRADUCOES = (
                 "Em andamento",
             ),
         ),
+    ),
+    *(
+        Traducao(
+            tabela,
+            "forma_pagamento",
+            titulo,
+            FORMAS_PAGAMENTO,
+            RAIZES_PAGAMENTO,
+        )
+        for tabela, titulo in (
+            ("vendas", "Formas de pagamento das vendas"),
+            ("ordens_servico", "Formas de pagamento das OS"),
+        )
     ),
 )
 POR_COLUNA = {tr.chave: tr for tr in TRADUCOES}
@@ -599,8 +631,10 @@ def aplicar_de_para(
             if escolhida is None:
                 valores = [v for v, _ in valores_a_traduzir(traducao, serie)]
                 escolhida = sugerir_traducao(traducao, valores)
+            padrao = next(c.padrao for c in aba.colunas if c.nome == traducao.coluna)
+            aceitos = {*traducao.opcoes, padrao}  # o padrão (ex.: "Não informado") já vale
             sem_traducao = sorted(
-                {v for v in serie.dropna() if v not in traducao.opcoes and not escolhida.get(v)}
+                {v for v in serie.dropna() if v not in aceitos and not escolhida.get(v)}
             )
             if sem_traducao:
                 lista = ", ".join(f"'{v}'" for v in sem_traducao)

@@ -135,6 +135,11 @@ preencher a **planilha modelo** (uma aba de instruções e uma aba por tabela).
   sem acento e sem pontuação, com uma lista de sinônimos comuns em ERPs ("Qtde", "Vlr. Unit.",
   "Dt. Emissão", "Cód. Produto"...), e liga primeiro os pares mais parecidos. A pessoa confere,
   corrige nas caixas de seleção e vê as primeiras linhas antes de montar o painel.
+- **Tradução dos valores de status:** as regras do painel procuram o status da OS pelo nome
+  exato ("Concluída", "Cancelada", "Em andamento"). Quando o sistema escreve de outro jeito, o
+  app sugere a tradução pelo pedaço da palavra ("Finalizada" e "OS Fechada" = Concluída;
+  "Orçamento recusado" = Cancelada; "Aguardando peça" = Em andamento) e pede para a pessoa
+  decidir o que não reconhece. As regras ficam em `TRADUCOES`, em `src/planilha.py`.
 - **CSV de qualquer sistema:** o separador (`;`, `,` ou tab) e a codificação dos acentos são
   descobertos sozinhos.
 - **Colunas opcionais** (desconto, forma de pagamento, categoria, status da OS...) recebem um
@@ -198,5 +203,5 @@ uv export --no-dev --no-hashes --no-emit-project --format requirements-txt -o re
 
 - Migrar as transformações SQL para dbt
 - Conectar a uma exportação real de ERP (Bling, Tiny) no lugar do gerador
-- Dados enviados: formatos prontos de ERPs conhecidos (Bling, Tiny) e tradução de valores
-  (ex.: status "Finalizada" = "Concluída")
+- Dados enviados: formatos prontos de ERPs conhecidos (Bling, Tiny) e tradução das formas de
+  pagamento ("Crédito" = "Cartão de crédito"), que definem a taxa estimada

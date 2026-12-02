@@ -9,6 +9,7 @@ from dados import CHAVE_ENVIADOS, banco_enviado
 from formatacao import formatar_numero
 from planilha import (
     ABAS,
+    TRADUCOES,
     aplicar_de_para,
     conferir_banco,
     gerar_modelo,
@@ -16,6 +17,8 @@ from planilha import (
     montar_banco,
     sugerir_abas,
     sugerir_colunas,
+    sugerir_traducao,
+    valores_a_traduzir,
 )
 
 NENHUMA = "— nenhuma —"
@@ -105,7 +108,7 @@ def conferir_de_para(folhas: dict) -> None:
     )
     sufixo = str(abs(hash(assinatura)))  # chaves novas a cada envio: sugestões novas
     abas_sugeridas = sugerir_abas(folhas)
-    abas, colunas = {}, {}
+    abas, colunas, traducoes = {}, {}, {}
     for aba in ABAS:
         chave_aba = f"aba_{aba.tabela}_{sufixo}"
         caixa(
@@ -146,15 +149,47 @@ def conferir_de_para(folhas: dict) -> None:
                 st.caption("Primeiras linhas, já com os nomes do painel:")
                 st.dataframe(pd.DataFrame(previa).fillna("").astype(str), hide_index=True)
         colunas[aba.tabela] = ligacao
+        for traducao in TRADUCOES:
+            origem = ligacao.get(traducao.coluna) if traducao.tabela == aba.tabela else None
+            if origem:
+                traducoes[traducao.chave] = conferir_traducao(traducao, folha[origem], sufixo)
 
     if st.button("Montar o painel com estes dados", type="primary", icon=":material/play_arrow:"):
-        montar(folhas, abas, colunas)
+        montar(folhas, abas, colunas, traducoes)
 
 
-def montar(folhas: dict, abas: dict, colunas: dict) -> None:
+def conferir_traducao(traducao, serie: pd.Series, sufixo: str) -> dict[str, str | None]:
+    """Valores escritos de outro jeito (ex.: "Finalizada"): a pessoa confirma o que significam."""
+    valores = valores_a_traduzir(traducao, serie)
+    if not valores:
+        return {}
+    sugeridos = sugerir_traducao(traducao, [v for v, _ in valores])
+    chaves = {v: f"valor_{traducao.chave}_{v}_{sufixo}" for v, _ in valores}
+    escolhidos = {v: valor_escolhido(chaves[v], sugeridos[v]) for v in chaves}
+    faltam = [v for v, o in escolhidos.items() if not o]
+    resumo = f"{len(valores) - len(faltam)} de {len(valores)} valores traduzidos"
+    if faltam:
+        resumo += f" · falta: {', '.join(faltam)}"
+    with st.expander(f"{traducao.titulo}: {resumo}", expanded=bool(faltam)):
+        st.caption(
+            f"O painel usa: {', '.join(traducao.opcoes)}. Diga o que cada valor do seu arquivo "
+            "significa."
+        )
+        for valor, qtd in valores:
+            caixa(
+                f"{valor} ({formatar_numero(qtd)} linhas)",
+                list(traducao.opcoes),
+                chaves[valor],
+                sugeridos[valor],
+                f"Valor encontrado na coluna de {traducao.titulo.lower()}.",
+            )
+    return {v: valor_escolhido(chaves[v], sugeridos[v]) for v in chaves}
+
+
+def montar(folhas: dict, abas: dict, colunas: dict, traducoes: dict) -> None:
     """Aplica o de-para, limpa, calcula e guarda o banco na sessão."""
     with st.spinner("Limpando os dados e calculando as métricas..."):
-        tabelas, problemas = aplicar_de_para(folhas, abas, colunas)
+        tabelas, problemas = aplicar_de_para(folhas, abas, colunas, traducoes)
         con = None
         if not problemas:
             try:

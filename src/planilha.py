@@ -473,6 +473,66 @@ def sugerir_de_para(
     return abas, colunas
 
 
+# ---- Tradução de valores -----------------------------------------------------------------
+@dataclass(frozen=True)
+class Traducao:
+    """Valores de uma coluna que as regras do painel procuram pelo nome exato.
+
+    Ex.: o faturamento da oficina só conta OS com status "Concluída". Se o sistema da loja
+    escreve "Finalizada", cada valor do arquivo precisa ser traduzido para um destes `opcoes`.
+    `raizes`: pedaços de palavra (expressões regulares) que indicam cada opção, testados em
+    ordem: "orçamento cancelado" bate em "cancel" antes de bater em "orcament".
+    """
+
+    tabela: str
+    coluna: str
+    titulo: str
+    opcoes: tuple[str, ...]
+    raizes: tuple[tuple[str, str], ...]
+
+    @property
+    def chave(self) -> str:
+        return f"{self.tabela}.{self.coluna}"
+
+
+TRADUCOES = (
+    Traducao(
+        "ordens_servico",
+        "status",
+        "Status das OS",
+        ("Concluída", "Cancelada", "Em andamento"),
+        (
+            (r"cancel|recus|desist|nao aprov|reprov|perdid", "Cancelada"),
+            (r"conclu|finaliz|fechad|encerr|entreg|fatur|pag[oa]|pront|termin|realiz", "Concluída"),
+            (
+                r"abert|andamento|execu|aguard|orcament|pendent|espera|aprovad|iniciad",
+                "Em andamento",
+            ),
+        ),
+    ),
+)
+POR_COLUNA = {tr.chave: tr for tr in TRADUCOES}
+
+
+def sugerir_traducao(traducao: Traducao, valores: list[str]) -> dict[str, str | None]:
+    """Para cada valor do arquivo, a opção do painel que ele parece ser (ou None)."""
+    por_nome = {normalizar(o): o for o in traducao.opcoes}
+    sugestao: dict[str, str | None] = {}
+    for valor in valores:
+        texto = normalizar(valor)
+        sugestao[valor] = por_nome.get(texto) or next(
+            (opcao for raiz, opcao in traducao.raizes if re.search(raiz, texto)), None
+        )
+    return sugestao
+
+
+def valores_a_traduzir(traducao: Traducao, serie: pd.Series) -> list[tuple[str, int]]:
+    """Valores da coluna que não estão escritos como o painel espera, com a quantidade de cada."""
+    textos = serie.map(como_texto).dropna()
+    contagem = textos[~textos.isin(traducao.opcoes)].value_counts()
+    return list(zip(contagem.index, contagem.astype(int), strict=True))
+
+
 # ---- Aplicação do de-para ---------------------------------------------------------------
 def tipo_pelo_documento(documento: object) -> str:
     """CNPJ tem 14 dígitos (empresa, PJ); o resto, inclusive vazio, vira pessoa física (PF)."""
@@ -485,11 +545,13 @@ def aplicar_de_para(
     folhas: dict[str, pd.DataFrame],
     abas: dict[str, str | None],
     colunas: dict[str, dict[str, str | None]],
+    traducoes: dict[str, dict[str, str | None]] | None = None,
 ) -> tuple[dict[str, pd.DataFrame], list[str]]:
     """Monta as tabelas com os nomes do painel (tudo como texto) e confere o obrigatório.
 
     Coluna opcional sem ligação recebe o valor padrão dela. Tabela opcional sem folha (loja sem
-    oficina) fica vazia.
+    oficina) fica vazia. `traducoes` ({"ordens_servico.status": {"Finalizada": "Concluída"}})
+    traduz os valores; sem ela, vale a sugestão automática.
     """
     tabelas: dict[str, pd.DataFrame] = {}
     problemas: list[str] = []
@@ -529,6 +591,21 @@ def aplicar_de_para(
                 dados[col.nome] = dados[col.nome].fillna(col.padrao)
         if aba.tabela == "clientes" and not ligacao.get("tipo_pessoa"):
             dados["tipo_pessoa"] = dados.cpf_cnpj.map(tipo_pelo_documento)
+        for traducao in TRADUCOES:
+            if traducao.tabela != aba.tabela or not ligacao.get(traducao.coluna):
+                continue
+            serie = dados[traducao.coluna]
+            escolhida = (traducoes or {}).get(traducao.chave)
+            if escolhida is None:
+                valores = [v for v, _ in valores_a_traduzir(traducao, serie)]
+                escolhida = sugerir_traducao(traducao, valores)
+            sem_traducao = sorted(
+                {v for v in serie.dropna() if v not in traducao.opcoes and not escolhida.get(v)}
+            )
+            if sem_traducao:
+                lista = ", ".join(f"'{v}'" for v in sem_traducao)
+                problemas.append(f"Em **{traducao.titulo}**, diga o que significa: {lista}.")
+            dados[traducao.coluna] = serie.map(lambda v, m=escolhida: m.get(v) or v)
         if aba.obrigatoria and dados.empty:
             escolha = "" if nome_folha == aba.titulo else f", escolhida para {aba.titulo},"
             problemas.append(f"A aba **{nome_folha}**{escolha} está vazia.")

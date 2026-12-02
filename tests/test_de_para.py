@@ -7,6 +7,7 @@ from streamlit.testing.v1 import AppTest
 
 from planilha import (
     ABAS,
+    TRADUCOES,
     aplicar_de_para,
     conferir_banco,
     ler_arquivos,
@@ -15,7 +16,9 @@ from planilha import (
     normalizar,
     semelhanca,
     sugerir_de_para,
+    sugerir_traducao,
     tipo_pelo_documento,
+    valores_a_traduzir,
 )
 from test_planilha import PASTA_APP, brutos_recentes
 
@@ -206,3 +209,65 @@ def test_paginas_so_com_colunas_obrigatorias(banco_so_obrigatorias, pagina):
     app.run()
     app.switch_page(f"paginas/{pagina}.py").run()
     assert not app.exception, [e.value for e in app.exception]
+
+
+# ---- Tradução dos valores de status ----
+STATUS_DO_ERP = {"Concluída": "Finalizada", "Cancelada": "Cancelado", "Em andamento": "Em aberto"}
+
+
+def ordens_com_status(recortes, troca: dict[str, str]):
+    """As tabelas da demonstração com o status das OS escrito de outro jeito."""
+    folhas = {aba.titulo: recortes[aba.tabela] for aba in ABAS}
+    ordens = recortes["ordens_servico"].copy()
+    ordens["status"] = ordens.status.map(lambda s: troca.get(s, s))
+    folhas["Ordens de serviço"] = ordens
+    abas = {aba.tabela: aba.titulo for aba in ABAS}
+    colunas = {aba.tabela: {c.nome: c.nome for c in aba.colunas} for aba in ABAS}
+    return folhas, abas, colunas
+
+
+@pytest.mark.parametrize(
+    ("valor", "opcao"),
+    [
+        ("Finalizada", "Concluída"),
+        ("OS Fechada", "Concluída"),
+        ("concluida", "Concluída"),
+        ("Cancelado", "Cancelada"),
+        ("Orçamento recusado", "Cancelada"),
+        ("Orçamento cancelado", "Cancelada"),
+        ("Não aprovado", "Cancelada"),
+        ("Em aberto", "Em andamento"),
+        ("Aguardando peça", "Em andamento"),
+        ("Xyz", None),
+    ],
+)
+def test_sugestao_de_status(valor, opcao):
+    assert sugerir_traducao(TRADUCOES[0], [valor]) == {valor: opcao}
+
+
+def test_status_traduzido_da_o_mesmo_painel(recortes):
+    folhas, abas, colunas = ordens_com_status(recortes, STATUS_DO_ERP)
+    assert [v for v, _ in valores_a_traduzir(TRADUCOES[0], folhas["Ordens de serviço"].status)] == [
+        "Finalizada",
+        "Cancelado",
+        "Em aberto",
+    ]
+    tabelas, problemas = aplicar_de_para(folhas, abas, colunas)
+    assert problemas == []
+    assert set(tabelas["ordens_servico"].status) == {"Concluída", "Cancelada", "Em andamento"}
+    enviado, direto = montar_banco(tabelas), montar_banco(recortes)
+    sql = "SELECT sum(faturamento), sum(qtd_os) FROM analise.faturamento_mensal"
+    assert enviado.execute(sql).fetchall() == direto.execute(sql).fetchall()
+
+
+def test_status_desconhecido_pede_traducao(recortes):
+    folhas, abas, colunas = ordens_com_status(recortes, {"Cancelada": "Xyz"})
+    _, problemas = aplicar_de_para(folhas, abas, colunas)
+    assert problemas == ["Em **Status das OS**, diga o que significa: 'Xyz'."]
+    tabelas, problemas = aplicar_de_para(
+        folhas, abas, colunas, {"ordens_servico.status": {"Xyz": "Cancelada"}}
+    )
+    assert problemas == []
+    assert (tabelas["ordens_servico"].status == "Cancelada").sum() == (
+        recortes["ordens_servico"].status == "Cancelada"
+    ).sum()

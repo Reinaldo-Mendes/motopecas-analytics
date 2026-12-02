@@ -14,9 +14,14 @@ cabecalho(
 )
 st.info(
     "Os dados enviados ficam só na memória desta aba do navegador: não são gravados em disco "
-    "nem compartilhados com outros visitantes. Ao fechar a aba ou voltar aos dados de "
-    "demonstração, eles são descartados.",
+    "nem compartilhados com outros visitantes.",
     icon=":material/lock:",
+)
+st.warning(
+    "**Navegue pelo menu do painel.** Recarregar a página (F5) ou fechar a aba apaga os dados "
+    "enviados, e o painel volta à demonstração. Uma aba nova também começa na demonstração. "
+    "Para ver de novo, envie a planilha outra vez.",
+    icon=":material/refresh:",
 )
 
 

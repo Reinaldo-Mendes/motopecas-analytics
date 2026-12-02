@@ -49,6 +49,7 @@ if banco_enviado() is not None:
     with st.container(border=True):
         nome = st.session_state.get("nome_arquivo_enviado", "planilha enviada")
         st.markdown(f":material/upload_file: Você está vendo **os seus dados** ({nome}).")
+        st.caption("Use o menu para navegar: recarregar a página (F5) apaga estes dados.")
         if st.button("Voltar aos dados de demonstração", icon=":material/undo:"):
             for chave in (CHAVE_ENVIADOS, "arquivo_enviado", "nome_arquivo_enviado"):
                 st.session_state.pop(chave, None)  # o banco em memória é descartado

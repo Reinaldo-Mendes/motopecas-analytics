@@ -136,8 +136,9 @@ duplicados e preços zerados são corrigidos do mesmo jeito.
   compartilhado do Streamlit.
 - Antes de montar o painel, a planilha é conferida: abas e colunas obrigatórias, abas vazias e
   pelo menos 2 meses completos de vendas. Os problemas aparecem em português, sem erro técnico.
-- Telefone sem DDD recebe o 11 (na demonstração, o 35 da cidade fictícia). Nesta versão, as 5
-  abas são obrigatórias (loja com oficina).
+- Telefone sem DDD recebe o 11 (na demonstração, o 35 da cidade fictícia).
+- Loja sem oficina: as abas de OS ficam vazias (ou são apagadas). A página Oficina avisa que
+  não há dados, e os achados, KPIs e gráficos que dependem das OS saem do painel.
 
 ## Bot do Telegram (`src/bot_telegram.py`)
 
@@ -188,5 +189,4 @@ uv export --no-dev --no-hashes --no-emit-project --format requirements-txt -o re
 
 - Migrar as transformações SQL para dbt
 - Conectar a uma exportação real de ERP (Bling, Tiny) no lugar do gerador
-- Planilha enviada: aceitar loja sem oficina e ligar colunas com outros nomes
-  (de-para)
+- Planilha enviada: ligar colunas com outros nomes (de-para)

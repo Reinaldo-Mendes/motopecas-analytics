@@ -4,7 +4,7 @@ import streamlit as st
 
 from componentes import cabecalho, secao
 from dados import calcular, consultar
-from diagnostico import resumo_cancelamentos
+from diagnostico import resumo_cancelamentos, tem_oficina
 from formatacao import (
     formatar_mes,
     formatar_moeda,
@@ -15,6 +15,14 @@ from formatacao import (
 from graficos import NEUTRO, SERIES, barras_horizontais, linha, mapa_de_calor, mostrar
 
 cabecalho("Oficina", "OS (ordens de serviço): volume, recusas, prazo e o que vender junto.")
+
+if not calcular("tem_oficina", tem_oficina):  # planilha enviada por uma loja sem oficina
+    st.info(
+        "A planilha enviada não tem ordens de serviço concluídas, então não há dados da oficina "
+        "para mostrar. As outras páginas usam só as vendas do balcão.",
+        icon=":material/info:",
+    )
+    st.stop()  # encerra a página aqui, como um return no meio de um método
 
 periodo = (
     st.segmented_control(

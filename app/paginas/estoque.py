@@ -4,7 +4,8 @@ import plotly.graph_objects as go
 import streamlit as st
 
 from componentes import cabecalho, escolher_grafico, secao
-from dados import consultar
+from dados import calcular, consultar
+from diagnostico import tem_oficina
 from formatacao import (
     formatar_data,
     formatar_moeda,
@@ -164,38 +165,39 @@ else:
     )
     st.caption("Sugestão: promoção, kit com itens que giram ou devolução ao fornecedor.")
 
-# ---- Estoque x motos atendidas (loja toda) ----
-secao(
-    "Estoque × motos que a oficina atende",
-    "Peças específicas de cada moto (loja toda). Barras desiguais = compra fora do perfil.",
-)
-motos = consultar("SELECT * FROM analise.estoque_por_moto")
-rotulos_moto = [m.split(" ", 1)[1] for m in motos.moto]
-mostrar(
-    barras_agrupadas(
-        rotulos_moto,
-        {
-            "% das OS (12 meses)": (motos.participacao_os * 100).tolist(),
-            "% do estoque parado": (motos.participacao_parado * 100).tolist(),
-        },
-    ),
-    motos.assign(
-        Moto=motos.moto,
-        **{
-            "% das OS": motos.participacao_os.map(formatar_pct),
-            "% do estoque parado": motos.participacao_parado.map(formatar_pct),
-            "Valor parado": motos.valor_parado.map(formatar_moeda),
-            "Parado / estoque da moto": motos.parado_pct.map(formatar_pct),
-        },
-    )[["Moto", "% das OS", "% do estoque parado", "Valor parado", "Parado / estoque da moto"]],
-)
-raras = motos.nsmallest(2, "participacao_os")
-st.caption(
-    f"{' e '.join(m.split(' ', 1)[1] for m in raras.moto)} somam "
-    f"{formatar_pct(raras.participacao_os.sum(), 0)} das OS, mas "
-    f"{formatar_pct(raras.participacao_parado.sum(), 0)} do estoque parado. Para motos que "
-    "aparecem pouco, vale manter só o básico e comprar o resto sob encomenda."
-)
+if calcular("tem_oficina", tem_oficina):  # compara com as motos da oficina: sem OS, não há
+    # ---- Estoque x motos atendidas (loja toda) ----
+    secao(
+        "Estoque × motos que a oficina atende",
+        "Peças específicas de cada moto (loja toda). Barras desiguais = compra fora do perfil.",
+    )
+    motos = consultar("SELECT * FROM analise.estoque_por_moto")
+    rotulos_moto = [m.split(" ", 1)[1] for m in motos.moto]
+    mostrar(
+        barras_agrupadas(
+            rotulos_moto,
+            {
+                "% das OS (12 meses)": (motos.participacao_os * 100).tolist(),
+                "% do estoque parado": (motos.participacao_parado * 100).tolist(),
+            },
+        ),
+        motos.assign(
+            Moto=motos.moto,
+            **{
+                "% das OS": motos.participacao_os.map(formatar_pct),
+                "% do estoque parado": motos.participacao_parado.map(formatar_pct),
+                "Valor parado": motos.valor_parado.map(formatar_moeda),
+                "Parado / estoque da moto": motos.parado_pct.map(formatar_pct),
+            },
+        )[["Moto", "% das OS", "% do estoque parado", "Valor parado", "Parado / estoque da moto"]],
+    )
+    raras = motos.nsmallest(2, "participacao_os")
+    st.caption(
+        f"{' e '.join(m.split(' ', 1)[1] for m in raras.moto)} somam "
+        f"{formatar_pct(raras.participacao_os.sum(), 0)} das OS, mas "
+        f"{formatar_pct(raras.participacao_parado.sum(), 0)} do estoque parado. Para motos que "
+        "aparecem pouco, vale manter só o básico e comprar o resto sob encomenda."
+    )
 
 # ---- O que comprar ----
 secao("O que comprar agora")

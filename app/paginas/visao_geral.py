@@ -11,6 +11,7 @@ from diagnostico import (
     resumo_geral,
     resumo_meses,
     resumo_troca_oleo,
+    tem_oficina,
     textos_resumo,
 )
 from formatacao import (
@@ -87,15 +88,25 @@ col1.metric(
     chart_type="line",
     help="p.p. = pontos percentuais: diferença direta entre duas porcentagens.",
 )
-col2.metric(
-    "OS concluídas",
-    formatar_numero(atual["qtd_os"]),
-    variacao("qtd_os"),
-    border=True,
-    chart_data=historico.qtd_os.tolist(),
-    chart_type="line",
-    help="OS = ordem de serviço da oficina.",
-)
+if calcular("tem_oficina", tem_oficina):
+    col2.metric(
+        "OS concluídas",
+        formatar_numero(atual["qtd_os"]),
+        variacao("qtd_os"),
+        border=True,
+        chart_data=historico.qtd_os.tolist(),
+        chart_type="line",
+        help="OS = ordem de serviço da oficina.",
+    )
+else:  # loja sem oficina (planilha enviada): o volume do balcão no lugar das OS
+    col2.metric(
+        "Pedidos no balcão",
+        formatar_numero(atual["qtd_pedidos"]),
+        variacao("qtd_pedidos"),
+        border=True,
+        chart_data=historico.qtd_pedidos.tolist(),
+        chart_type="line",
+    )
 
 # ---- O que fazer esta semana ----
 secao("Para fazer esta semana")

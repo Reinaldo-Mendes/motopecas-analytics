@@ -98,8 +98,8 @@ ABAS = (
     Aba(
         "ordens_servico",
         "Ordens de serviço",
-        True,
-        "Uma linha por OS (ordem de serviço) da oficina.",
+        False,
+        "Uma linha por OS (ordem de serviço) da oficina. Loja sem oficina: deixe vazia.",
         (
             Coluna("numero_os", "Número da OS", "1"),
             Coluna("data_abertura", "Data de abertura", "27/11/2026"),
@@ -117,8 +117,8 @@ ABAS = (
     Aba(
         "itens_os",
         "Itens das OS",
-        True,
-        "Peças usadas em cada OS (uma linha por peça).",
+        False,
+        "Peças usadas em cada OS (uma linha por peça). Loja sem oficina: deixe vazia.",
         (
             Coluna("numero_os", "Número da OS (o mesmo da aba Ordens de serviço)", "1"),
             Coluna("sku", "Código do produto", "OLE-0001"),
@@ -183,7 +183,8 @@ def ler_planilha(arquivo) -> tuple[dict[str, pd.DataFrame], list[str]]:
     """Lê a planilha preenchida. Devolve as tabelas (tudo como texto) e a lista de problemas.
 
     Problema = algo que impede montar o painel (aba ou coluna faltando, aba obrigatória vazia).
-    Colunas a mais são ignoradas; abas opcionais podem vir vazias.
+    Colunas a mais são ignoradas. As abas da oficina são opcionais: loja sem oficina as deixa
+    vazias (ou apaga).
     """
     try:
         folhas = pd.read_excel(arquivo, sheet_name=None, dtype=object, engine="openpyxl")
@@ -208,6 +209,12 @@ def ler_planilha(arquivo) -> tuple[dict[str, pd.DataFrame], list[str]]:
         if aba.obrigatoria and folha.empty:
             problemas.append(f"A aba **{aba.titulo}** está vazia.")
         tabelas[aba.tabela] = folha
+    ordens, itens = tabelas.get("ordens_servico"), tabelas.get("itens_os")
+    if ordens is not None and itens is not None and ordens.empty and not itens.empty:
+        problemas.append(
+            "A aba **Itens das OS** tem peças, mas a aba **Ordens de serviço** está vazia. "
+            "Preencha as duas, ou deixe as duas vazias se a loja não tem oficina."
+        )
     return tabelas, problemas
 
 

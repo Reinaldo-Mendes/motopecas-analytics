@@ -5,7 +5,7 @@ import streamlit as st
 
 from componentes import cabecalho, escolher_grafico, grafico_faturamento, secao
 from dados import calcular, consultar
-from diagnostico import resumo_descontos, resumo_recebimentos
+from diagnostico import resumo_descontos, resumo_recebimentos, tem_oficina
 from formatacao import (
     MESES_ABREV,
     formatar_mes,
@@ -97,37 +97,38 @@ mostrar(
     )[["Mês", "Faturamento", "Lucro bruto"]],
 )
 
-secao("De onde vem o faturamento", "No período escolhido.")
-origem = itens.groupby("origem").receita.sum()
-partes = {
-    "Peças no balcão": float(origem.get("Balcão", 0)),
-    "Peças na oficina": float(origem.get("Oficina", 0)),
-    "Mão de obra": float(mao),
-}
-total_partes = sum(partes.values())
-if escolher_grafico(["Pizza", "Barras"], "grafico_origem") == "Barras":
-    fig = barras_horizontais(
-        list(partes),
-        list(partes.values()),
-        "Faturamento",
-        textos=[
-            f"{formatar_moeda_curta(v)} ({formatar_pct(v / total_partes, 0)})"
-            for v in partes.values()
-        ],
+if calcular("tem_oficina", tem_oficina):  # loja sem oficina: tudo vem do balcão
+    secao("De onde vem o faturamento", "No período escolhido.")
+    origem = itens.groupby("origem").receita.sum()
+    partes = {
+        "Peças no balcão": float(origem.get("Balcão", 0)),
+        "Peças na oficina": float(origem.get("Oficina", 0)),
+        "Mão de obra": float(mao),
+    }
+    total_partes = sum(partes.values())
+    if escolher_grafico(["Pizza", "Barras"], "grafico_origem") == "Barras":
+        fig = barras_horizontais(
+            list(partes),
+            list(partes.values()),
+            "Faturamento",
+            textos=[
+                f"{formatar_moeda_curta(v)} ({formatar_pct(v / total_partes, 0)})"
+                for v in partes.values()
+            ],
+        )
+        fig.update_layout(margin={"r": 120})  # rótulo com valor e % é mais largo que o normal
+    else:
+        fig = roscas({formatar_moeda_curta(total_partes): partes}, formato="R$ %{value:,.0f}")
+    mostrar(
+        fig,
+        pd.DataFrame(
+            {
+                "Origem": list(partes),
+                "Faturamento": [formatar_moeda(v) for v in partes.values()],
+                "% do total": [formatar_pct(v / total_partes) for v in partes.values()],
+            }
+        ),
     )
-    fig.update_layout(margin={"r": 120})  # rótulo com valor e % é mais largo que o normal
-else:
-    fig = roscas({formatar_moeda_curta(total_partes): partes}, formato="R$ %{value:,.0f}")
-mostrar(
-    fig,
-    pd.DataFrame(
-        {
-            "Origem": list(partes),
-            "Faturamento": [formatar_moeda(v) for v in partes.values()],
-            "% do total": [formatar_pct(v / total_partes) for v in partes.values()],
-        }
-    ),
-)
 
 # ---- Cascata (sempre 12 meses) ----
 secao(

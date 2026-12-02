@@ -10,7 +10,7 @@ import pytest
 from openpyxl import load_workbook
 from streamlit.testing.v1 import AppTest
 
-from diagnostico import resumo_geral, textos_resumo
+from diagnostico import principais_achados, resumo_geral, textos_resumo
 from planilha import ABAS, como_texto, conferir_banco, gerar_modelo, ler_planilha, montar_banco
 
 RAIZ = Path(__file__).resolve().parent.parent
@@ -91,7 +91,8 @@ def test_modelo_tem_instrucoes_e_uma_aba_por_tabela():
 
 def test_modelo_vazio_aponta_as_abas_vazias():
     _, problemas = ler_planilha(io.BytesIO(gerar_modelo()))
-    assert problemas == [f"A aba **{a.titulo}** está vazia." for a in ABAS]
+    assert problemas == [f"A aba **{a.titulo}** está vazia." for a in ABAS if a.obrigatoria]
+    assert [a.titulo for a in ABAS if not a.obrigatoria] == ["Ordens de serviço", "Itens das OS"]
 
 
 @pytest.mark.parametrize(
@@ -186,3 +187,53 @@ def test_telefone_sem_ddd_recebe_o_11(recortes):
     con = montar_banco(tabelas)
     telefones = [t for (t,) in con.execute("SELECT telefone FROM limpo.clientes").fetchall()]
     assert telefones == ["11912345678", "35998765432"]
+
+
+@pytest.fixture(scope="module")
+def banco_sem_oficina(recortes):
+    """Loja sem oficina: a aba de OS apagada e a de itens deixada vazia."""
+    sem_oficina = {**recortes, "itens_os": recortes["itens_os"].iloc[0:0]}
+    livro = load_workbook(planilha_preenchida(sem_oficina))
+    del livro["Ordens de serviço"]
+    arquivo = io.BytesIO()
+    livro.save(arquivo)
+    arquivo.seek(0)
+    tabelas, problemas = ler_planilha(arquivo)
+    assert problemas == []
+    return montar_banco(tabelas)
+
+
+def test_loja_sem_oficina_tem_so_achados_do_balcao(banco_sem_oficina):
+    achados = principais_achados(banco_sem_oficina)
+    assert achados
+    assert all(a.pagina != "oficina" for a in achados)
+    assert "Estoque fora da frota" not in [a.tema for a in achados]
+    textos = textos_resumo(resumo_geral(banco_sem_oficina), achados)
+    assert "**De onde vem:** tudo do balcão; não há dados de oficina." in textos
+
+
+@pytest.mark.parametrize(
+    "pagina", ["visao_geral", "estoque", "vendas", "oficina", "clientes", "dados_brutos"]
+)
+def test_paginas_da_loja_sem_oficina(banco_sem_oficina, pagina):
+    app = AppTest.from_file(str(PASTA_APP / "Home.py"), default_timeout=60)
+    app.session_state["banco_enviado"] = banco_sem_oficina
+    app.run()
+    app.switch_page(f"paginas/{pagina}.py").run()
+    assert not app.exception, [e.value for e in app.exception]
+    if pagina == "oficina":
+        assert "não tem ordens de serviço" in app.info[0].value
+    if pagina == "visao_geral":
+        assert [m.label for m in app.metric][3] == "Pedidos no balcão"
+
+
+def test_itens_de_os_sem_ordens(recortes):
+    livro = load_workbook(planilha_preenchida(recortes))
+    folha = livro["Ordens de serviço"]
+    folha.delete_rows(2, folha.max_row)
+    arquivo = io.BytesIO()
+    livro.save(arquivo)
+    arquivo.seek(0)
+    _, problemas = ler_planilha(arquivo)
+    assert len(problemas) == 1
+    assert "Itens das OS** tem peças" in problemas[0]

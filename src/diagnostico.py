@@ -323,32 +323,17 @@ def modelo(moto: str) -> str:
     return moto.split(" ", 1)[1]
 
 
-def principais_achados(con: duckdb.DuckDBPyConnection) -> list[Achado]:
-    """Achados do diagnóstico: primeiro os de maior impacto em R$, depois os de contexto."""
-    estoque = resumo_estoque(con)
-    clientes = resumo_clientes(con)
-    abc = concentracao_abc(con)
-    destaque = categoria_destaque(con)
-    cancel = resumo_cancelamentos(con)
-    prazo = resumo_prazo(con)
-    casada = resumo_venda_casada(con)
-    desconto = resumo_descontos(con)
-    pagamento = resumo_recebimentos(con)
-    por_moto = resumo_estoque_moto(con)
-    falta = consultar_linha(
-        con, "SELECT sum(receita_12m) AS receita FROM analise.estoque WHERE situacao = 'Em falta'"
-    )
+def tem_oficina(con: duckdb.DuckDBPyConnection) -> bool:
+    """False para a planilha enviada por uma loja sem oficina (nenhuma OS concluída)."""
+    return con.execute("SELECT count(*) > 0 FROM analise.ordens_concluidas").fetchone()[0]
 
-    achados = [
-        Achado(
-            "Estoque parado",
-            formatar_moeda_curta(estoque["valor_parado"]),
-            f"em {estoque['qtd_sem_giro']} itens que não vendem há 6 meses ou mais. Promoção, "
-            "kit ou devolução ao fornecedor liberam esse dinheiro.",
-            "alerta",
-            "estoque",
-            float(estoque["valor_parado"]),
-        ),
+
+def achados_da_oficina(con: duckdb.DuckDBPyConnection) -> list[Achado]:
+    """Achados que dependem das ordens de serviço (OS)."""
+    cancel = resumo_cancelamentos(con)
+    casada = resumo_venda_casada(con)
+    por_moto = resumo_estoque_moto(con)
+    return [
         Achado(
             "Estoque fora da frota",
             formatar_pct(por_moto["participacao_parado"], 0),
@@ -390,6 +375,34 @@ def principais_achados(con: duckdb.DuckDBPyConnection) -> list[Achado]:
             float(casada["receita_potencial"]),
         ),
     ]
+
+
+def principais_achados(con: duckdb.DuckDBPyConnection) -> list[Achado]:
+    """Achados do diagnóstico: primeiro os de maior impacto em R$, depois os de contexto."""
+    estoque = resumo_estoque(con)
+    clientes = resumo_clientes(con)
+    abc = concentracao_abc(con)
+    destaque = categoria_destaque(con)
+    desconto = resumo_descontos(con)
+    pagamento = resumo_recebimentos(con)
+    falta = consultar_linha(
+        con, "SELECT sum(receita_12m) AS receita FROM analise.estoque WHERE situacao = 'Em falta'"
+    )
+    oficina = tem_oficina(con)
+
+    achados = [
+        Achado(
+            "Estoque parado",
+            formatar_moeda_curta(estoque["valor_parado"]),
+            f"em {estoque['qtd_sem_giro']} itens que não vendem há 6 meses ou mais. Promoção, "
+            "kit ou devolução ao fornecedor liberam esse dinheiro.",
+            "alerta",
+            "estoque",
+            float(estoque["valor_parado"]),
+        ),
+    ]
+    if oficina:  # planilha enviada por loja sem oficina: sem os achados que dependem das OS
+        achados += achados_da_oficina(con)
     if estoque["qtd_em_falta"]:
         achados.append(
             Achado(
@@ -443,15 +456,19 @@ def principais_achados(con: duckdb.DuckDBPyConnection) -> list[Achado]:
     ]
     achados.sort(key=lambda a: a.impacto, reverse=True)
 
+    if oficina:
+        prazo = resumo_prazo(con)
+        achados.append(
+            Achado(
+                "Prazo da oficina",
+                f"{formatar_numero(prazo['dias_medios'], 1)} dias",
+                f"é o prazo médio de {prazo['mecanico']} nos serviços além da troca de óleo, "
+                f"contra {formatar_numero(prazo['dias_demais'], 1)} dos outros mecânicos.",
+                "info",
+                "oficina",
+            )
+        )
     achados += [
-        Achado(
-            "Prazo da oficina",
-            f"{formatar_numero(prazo['dias_medios'], 1)} dias",
-            f"é o prazo médio de {prazo['mecanico']} nos serviços além da troca de óleo, contra "
-            f"{formatar_numero(prazo['dias_demais'], 1)} dos outros mecânicos.",
-            "info",
-            "oficina",
-        ),
         Achado(
             "Itens que não podem faltar",
             f"{abc['qtd_a']} itens",
@@ -558,10 +575,15 @@ def textos_resumo(geral: dict, achados: list[Achado], qtd_achados: int = 3) -> l
     textos = [
         f"**Vendas:** {faturamento} faturados {periodo}{crescimento}. Sobraram "
         f"{lucro} de lucro bruto (faturamento menos o custo das peças).",
-        f"**De onde vem:** {formatar_pct(geral['pct_balcao'] or 0, 0)} do balcão, "
-        f"{formatar_pct(geral['pct_pecas_oficina'] or 0, 0)} de peças usadas na oficina e "
-        f"{formatar_pct(geral['pct_mao_de_obra'] or 0, 0)} de mão de obra.",
     ]
+    if geral["pct_balcao"] == 1:  # loja sem oficina (planilha enviada)
+        textos.append("**De onde vem:** tudo do balcão; não há dados de oficina.")
+    else:
+        textos.append(
+            f"**De onde vem:** {formatar_pct(geral['pct_balcao'] or 0, 0)} do balcão, "
+            f"{formatar_pct(geral['pct_pecas_oficina'] or 0, 0)} de peças usadas na oficina e "
+            f"{formatar_pct(geral['pct_mao_de_obra'] or 0, 0)} de mão de obra."
+        )
     if geral["clientes_total"]:  # dados enviados podem ter vendas sem cliente identificado
         textos.append(
             f"**Clientes:** {formatar_numero(geral['clientes_ativos'])} ativos. Os "

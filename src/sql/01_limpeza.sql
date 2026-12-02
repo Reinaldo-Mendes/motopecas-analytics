@@ -24,12 +24,16 @@ CREATE OR REPLACE MACRO para_decimal(texto) AS
         AS DECIMAL(12, 2)
     );
 
--- Telefone só com dígitos, sempre com DDD. Celular sem DDD (9 dígitos) recebe o DDD da
--- cidade (35). Qualquer outra coisa vira NULL.
+-- DDD para o telefone que vem sem ele. A demonstração usa o da cidade fictícia (35); a planilha
+-- enviada pelo visitante cria esta tabela antes, com o 11 (ver src/planilha.py).
+CREATE TABLE IF NOT EXISTS bruto.parametros AS SELECT '35' AS ddd_padrao;
+
+-- Telefone só com dígitos, sempre com DDD. Celular sem DDD (9 dígitos) recebe o DDD padrão.
+-- Qualquer outra coisa vira NULL.
 CREATE OR REPLACE MACRO limpar_telefone(texto) AS
     CASE length(regexp_replace(texto, '\D', '', 'g'))
         WHEN 11 THEN regexp_replace(texto, '\D', '', 'g')
-        WHEN 9 THEN '35' || regexp_replace(texto, '\D', '', 'g')
+        WHEN 9 THEN (SELECT ddd_padrao FROM bruto.parametros) || regexp_replace(texto, '\D', '', 'g')
     END;
 
 -- 'JOSÉ  da Silva ' -> 'jose da silva' (chave para comparar nomes)
@@ -88,10 +92,17 @@ WITH base AS (
         forma_pagamento
     FROM bruto.vendas
 ),
-preco_tipico AS (
-    SELECT sku, desconto_pct, mode(preco_informado) AS preco
+-- "Mais comum" com desempate fixo (o maior preço). mode() escolhe ao acaso entre preços
+-- empatados, e o mesmo arquivo daria totais diferentes a cada carga.
+contagem AS (
+    SELECT sku, desconto_pct, preco_informado AS preco, count(*) AS vezes
     FROM base
     WHERE preco_informado > 0
+    GROUP BY ALL
+),
+preco_tipico AS (
+    SELECT sku, desconto_pct, arg_max(preco, (vezes, preco)) AS preco
+    FROM contagem
     GROUP BY sku, desconto_pct
 )
 SELECT
@@ -144,14 +155,19 @@ WITH base AS (
     FROM bruto.itens_os AS i
     JOIN limpo.ordens_servico AS o ON o.numero_os = i.numero_os::INTEGER
 ),
-preco_cliente AS (
-    SELECT id_cliente, sku, mode(preco_informado) AS preco
+contagem AS (  -- mesmo desempate fixo das vendas: o maior preço entre os mais comuns
+    SELECT id_cliente, sku, preco_informado AS preco, count(*) AS vezes
     FROM base WHERE preco_informado > 0
+    GROUP BY ALL
+),
+preco_cliente AS (
+    SELECT id_cliente, sku, arg_max(preco, (vezes, preco)) AS preco
+    FROM contagem
     GROUP BY id_cliente, sku
 ),
 preco_oficina AS (
-    SELECT sku, mode(preco_informado) AS preco
-    FROM base WHERE preco_informado > 0
+    SELECT sku, arg_max(preco, (vezes, preco)) AS preco
+    FROM (SELECT sku, preco, sum(vezes) AS vezes FROM contagem GROUP BY sku, preco)
     GROUP BY sku
 )
 SELECT

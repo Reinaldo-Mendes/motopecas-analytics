@@ -19,6 +19,7 @@ PAGINAS: dict[str, tuple[str, str, str]] = {
     "oficina": ("paginas/oficina.py", "Oficina", ":material/build:"),
     "clientes": ("paginas/clientes.py", "Clientes", ":material/group:"),
     "dados_brutos": ("paginas/dados_brutos.py", "Dados brutos", ":material/table_view:"),
+    "seus_dados": ("paginas/seus_dados.py", "Seus dados", ":material/upload_file:"),
 }
 
 # tipo do achado -> (rótulo, ícone, cor do selo). Cor nunca vem sozinha: sempre com rótulo.

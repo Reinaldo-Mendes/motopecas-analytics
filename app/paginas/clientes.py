@@ -5,7 +5,7 @@ import plotly.graph_objects as go
 import streamlit as st
 
 from componentes import cabecalho, escolher_grafico, secao
-from dados import consultar
+from dados import banco_enviado, consultar
 from formatacao import (
     formatar_data,
     formatar_moeda,
@@ -240,12 +240,15 @@ por_faixa = pd.crosstab(faixa, no_grafico.perfil).reindex(columns=ordem_perfis, 
 por_faixa.insert(0, "Intervalo", [f"{f} a {f + 9} dias" for f in por_faixa.index])
 mostrar(fig, por_faixa)
 mediana = com_intervalo.groupby("perfil").intervalo_medio_dias.median()
-st.caption(
-    f"São dois públicos: motoboys voltam a cada {formatar_numero(mediana['Motoboy'])} dias e o uso "
-    f"pessoal a cada {formatar_numero(mediana['Uso pessoal'])}. Foi essa diferença que permitiu "
-    f"descobrir o perfil. {len(com_intervalo) - len(no_grafico)} clientes com intervalo de "
-    f"{LIMITE_DIAS}+ dias ficam fora do gráfico."
-)
+fora = f"{len(com_intervalo) - len(no_grafico)} clientes com intervalo de {LIMITE_DIAS}+ dias "
+if {"Motoboy", "Uso pessoal"} <= set(mediana.index):  # com poucos meses, pode faltar um perfil
+    st.caption(
+        f"São dois públicos: motoboys voltam a cada {formatar_numero(mediana['Motoboy'])} dias e "
+        f"o uso pessoal a cada {formatar_numero(mediana['Uso pessoal'])}. Foi essa diferença que "
+        f"permitiu descobrir o perfil. {fora}ficam fora do gráfico."
+    )
+else:
+    st.caption(f"{fora}ficam fora do gráfico.")
 
 # ---- RFM: segmentos ----
 secao(
@@ -377,7 +380,8 @@ else:
         ],
         hide_index=True,
     )
-    st.caption("Nomes e telefones fictícios.")
+    if banco_enviado() is None:
+        st.caption("Nomes e telefones fictícios.")
 
 # ---- Melhores clientes ----
 secao("Quem mais comprou nos últimos 12 meses")

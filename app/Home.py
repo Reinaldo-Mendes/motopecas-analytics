@@ -30,6 +30,7 @@ for nome, modulo in list(sys.modules.items()):
         del sys.modules[nome]
 
 from componentes import PAGINAS  # noqa: E402
+from dados import CHAVE_ENVIADOS, banco_enviado  # noqa: E402
 
 st.set_page_config(
     page_title="Motopeças Analytics",
@@ -41,4 +42,15 @@ paginas = [
     st.Page(caminho, title=titulo, icon=icone, default=chave == "visao_geral")
     for chave, (caminho, titulo, icone) in PAGINAS.items()
 ]
-st.navigation(paginas, position="top").run()
+pagina = st.navigation(paginas, position="top")
+
+# Com dados enviados pelo visitante, todas as páginas avisam e oferecem o caminho de volta.
+if banco_enviado() is not None:
+    with st.container(border=True):
+        nome = st.session_state.get("nome_arquivo_enviado", "planilha enviada")
+        st.markdown(f":material/upload_file: Você está vendo **os seus dados** ({nome}).")
+        if st.button("Voltar aos dados de demonstração", icon=":material/undo:"):
+            for chave in (CHAVE_ENVIADOS, "arquivo_enviado", "nome_arquivo_enviado"):
+                st.session_state.pop(chave, None)  # o banco em memória é descartado
+            st.rerun()
+pagina.run()

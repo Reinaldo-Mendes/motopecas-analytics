@@ -20,6 +20,8 @@ click==8.5.1
     #   uvicorn
 duckdb==2.0.1
     # via motopecas-analytics
+et-xmlfile==2.0.0
+    # via openpyxl
 faker==40.63.0
     # via motopecas-analytics
 h11==0.16.0
@@ -50,6 +52,8 @@ numpy==2.5.5
     #   pandas
     #   pydeck
     #   streamlit
+openpyxl==3.1.5
+    # via motopecas-analytics
 packaging==26.4
     # via
     #   altair

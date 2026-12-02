@@ -109,6 +109,7 @@ explicando cada gráfico. `app/Home.py` monta o menu (`st.navigation`) e as pág
 | Oficina | Volume de OS, dia da semana mais cheio, orçamentos recusados, produção e prazo por mecânico, serviços e venda casada |
 | Clientes | Troca de óleo prevista para a semana, perfil descoberto pela frequência, visitas × gasto, intervalo entre visitas, segmentos RFM e a lista de quem sumiu, por prioridade |
 | Dados brutos | Os CSVs exatamente como saíram do ERP, o antes × depois de cada correção e o download dos arquivos |
+| Seus dados | Planilha modelo para baixar e preencher com os dados da loja; ao enviar, todo o painel passa a mostrar esses dados |
 
 Tipos de gráfico: barras (horizontais, agrupadas, empilhadas e 100%), linhas, rosca (pizza),
 dispersão, mapa de calor, treemap, cascata, histograma, curva ABC e minigráficos nos KPIs.
@@ -122,6 +123,21 @@ todo gráfico tem a mesma informação em tabela logo abaixo.
 
 Se o banco não existir (ex.: no primeiro deploy), o dashboard roda o pipeline sozinho a partir
 dos CSVs versionados.
+
+### Seus dados (`src/planilha.py`)
+
+A página **Seus dados** oferece uma planilha modelo do Excel (.xlsx): uma aba de instruções e
+uma aba por tabela, com as mesmas colunas dos CSVs. A planilha preenchida passa pelos **mesmos
+SQL** de limpeza e métricas, então datas em formatos mistos, telefones sem DDD, cadastros
+duplicados e preços zerados são corrigidos do mesmo jeito.
+
+- Os dados enviados vão para um DuckDB **em memória**, guardado na sessão daquela aba do
+  navegador. Nada é gravado em disco, e as consultas dessa sessão não passam pelo cache
+  compartilhado do Streamlit.
+- Antes de montar o painel, a planilha é conferida: abas e colunas obrigatórias, abas vazias e
+  pelo menos 2 meses completos de vendas. Os problemas aparecem em português, sem erro técnico.
+- Telefone sem DDD recebe o 11 (na demonstração, o 35 da cidade fictícia). Nesta versão, as 5
+  abas são obrigatórias (loja com oficina).
 
 ## Bot do Telegram (`src/bot_telegram.py`)
 
@@ -172,3 +188,5 @@ uv export --no-dev --no-hashes --no-emit-project --format requirements-txt -o re
 
 - Migrar as transformações SQL para dbt
 - Conectar a uma exportação real de ERP (Bling, Tiny) no lugar do gerador
+- Planilha enviada: aceitar loja sem oficina e ligar colunas com outros nomes
+  (de-para)

@@ -46,8 +46,27 @@ def _consultar(sql: str, versao: tuple) -> pd.DataFrame:
         return con.execute(sql).df()
 
 
+CHAVE_ENVIADOS = "banco_enviado"  # onde a página "Seus dados" guarda o banco da sessão
+
+
+def banco_enviado() -> duckdb.DuckDBPyConnection | None:
+    """Banco em memória com os dados que o visitante enviou, ou None (dados de demonstração).
+
+    Fica no `st.session_state`, que é de cada aba do navegador (como uma HttpSession em Java):
+    um visitante nunca vê os dados de outro, e eles somem quando a sessão termina.
+    """
+    return st.session_state.get(CHAVE_ENVIADOS)
+
+
 def consultar(sql: str) -> pd.DataFrame:
-    """Executa uma consulta só de leitura, com cache de 1 hora (ou até os arquivos mudarem)."""
+    """Executa uma consulta só de leitura, com cache de 1 hora (ou até os arquivos mudarem).
+
+    Com dados enviados, consulta o banco da sessão e sem cache: o cache do Streamlit é
+    compartilhado entre visitantes, e os dados de um não podem ir parar nele.
+    """
+    con = banco_enviado()
+    if con is not None:
+        return con.cursor().execute(sql).df()
     return _consultar(sql, versao_dos_arquivos())
 
 
@@ -63,6 +82,9 @@ def calcular(nome: str, funcao: Callable):
     A chave do cache é o `nome` + a versão dos arquivos: parâmetros com `_` na frente o
     Streamlit não tenta hashear (uma função não dá para comparar de forma confiável).
     """
+    con = banco_enviado()
+    if con is not None:
+        return funcao(con.cursor())
     return _calcular(nome, versao_dos_arquivos(), funcao)
 
 

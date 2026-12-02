@@ -18,6 +18,7 @@ TITULOS = {
     "oficina.py": "Oficina",
     "clientes.py": "Clientes",
     "dados_brutos.py": "Dados brutos",
+    "seus_dados.py": "Seus dados",
 }
 
 
@@ -31,7 +32,8 @@ def test_pagina_roda_sem_erro(pagina, titulo):
     app.switch_page(f"paginas/{pagina}").run()
     assert not app.exception, [e.value for e in app.exception]
     assert app.title[0].value == titulo  # confirma que trocou mesmo de página
-    assert app.metric, "a página deveria mostrar KPIs"
+    if pagina != "seus_dados.py":  # sem planilha enviada, essa página só tem as instruções
+        assert app.metric, "a página deveria mostrar KPIs"
 
 
 def test_visao_geral_e_a_pagina_inicial():

@@ -3,7 +3,7 @@
 import streamlit as st
 
 from componentes import cabecalho, grade_de_cartoes, grafico_faturamento, link_pagina, secao
-from dados import calcular, consultar, referencia
+from dados import banco_enviado, calcular, consultar, referencia
 from diagnostico import (
     principais_achados,
     resumo_clientes,
@@ -29,7 +29,10 @@ cabecalho(
     f"Diagnóstico dos dados de {formatar_data(ref.data_inicial)} a "
     f"{formatar_data(ref.data_referencia)}",
 )
-st.badge("Loja e dados fictícios", icon=":material/science:", color="gray")
+if banco_enviado() is None:
+    st.badge("Loja e dados fictícios", icon=":material/science:", color="gray")
+else:
+    st.badge("Dados enviados por você", icon=":material/upload_file:", color="blue")
 
 # ---- Resumo do negócio: o que o dono precisa saber antes de qualquer gráfico ----
 achados = calcular("principais_achados", principais_achados)

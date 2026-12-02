@@ -9,7 +9,13 @@ from dataclasses import dataclass
 
 import duckdb
 
-from formatacao import formatar_moeda, formatar_moeda_curta, formatar_numero, formatar_pct
+from formatacao import (
+    formatar_data,
+    formatar_moeda,
+    formatar_moeda_curta,
+    formatar_numero,
+    formatar_pct,
+)
 
 
 def consultar_linha(con: duckdb.DuckDBPyConnection, sql: str) -> dict:
@@ -498,6 +504,9 @@ def resumo_geral(con: duckdb.DuckDBPyConnection) -> dict:
             CROSS JOIN analise.referencia AS r
         )
         SELECT
+            -- histórico menor que um ano: as frases dizem desde quando, e não "12 meses"
+            (SELECT CASE WHEN data_inicial > data_referencia - 364 THEN data_inicial END
+             FROM analise.referencia) AS inicio_parcial,
             sum(receita) FILTER (WHERE periodo = 'atual') AS faturamento_12m,
             sum(receita - custo) FILTER (WHERE periodo = 'atual') AS lucro_12m,
             sum(receita) FILTER (WHERE periodo = 'anterior') AS faturamento_anterior,
@@ -541,25 +550,31 @@ def textos_resumo(geral: dict, achados: list[Achado], qtd_achados: int = 3) -> l
             f", {formatar_pct(abs(v), 0)} {'a mais' if v >= 0 else 'a menos'} que nos 12 meses "
             "anteriores"
         )
+    periodo = "nos últimos 12 meses"
+    if geral.get("inicio_parcial"):
+        periodo = f"desde {formatar_data(geral['inicio_parcial'])} (todo o histórico enviado)"
     faturamento = junto(formatar_moeda_curta(geral["faturamento_12m"]))
     lucro = junto(formatar_moeda_curta(geral["lucro_12m"]))
     textos = [
-        f"**Vendas:** {faturamento} faturados nos últimos 12 meses{crescimento}. Sobraram "
+        f"**Vendas:** {faturamento} faturados {periodo}{crescimento}. Sobraram "
         f"{lucro} de lucro bruto (faturamento menos o custo das peças).",
-        f"**De onde vem:** {formatar_pct(geral['pct_balcao'], 0)} do balcão, "
-        f"{formatar_pct(geral['pct_pecas_oficina'], 0)} de peças usadas na oficina e "
-        f"{formatar_pct(geral['pct_mao_de_obra'], 0)} de mão de obra.",
-        f"**Clientes:** {formatar_numero(geral['clientes_ativos'])} ativos. Os "
-        f"{formatar_numero(geral['qtd_campeoes'])} melhores "
-        f"({formatar_pct(geral['qtd_campeoes'] / geral['clientes_total'], 0)} dos clientes) "
-        f"fazem {formatar_pct(geral['pct_gasto_campeoes'], 0)} do gasto dos cadastrados"
-        + (
-            f", e {formatar_numero(geral['qtd_nao_pode_perder'])} clientes que gastavam bem "
-            "pararam de vir."
-            if geral["qtd_nao_pode_perder"]
-            else "."
-        ),
+        f"**De onde vem:** {formatar_pct(geral['pct_balcao'] or 0, 0)} do balcão, "
+        f"{formatar_pct(geral['pct_pecas_oficina'] or 0, 0)} de peças usadas na oficina e "
+        f"{formatar_pct(geral['pct_mao_de_obra'] or 0, 0)} de mão de obra.",
     ]
+    if geral["clientes_total"]:  # dados enviados podem ter vendas sem cliente identificado
+        textos.append(
+            f"**Clientes:** {formatar_numero(geral['clientes_ativos'])} ativos. Os "
+            f"{formatar_numero(geral['qtd_campeoes'])} melhores "
+            f"({formatar_pct(geral['qtd_campeoes'] / geral['clientes_total'], 0)} dos clientes) "
+            f"fazem {formatar_pct(geral['pct_gasto_campeoes'] or 0, 0)} do gasto dos cadastrados"
+            + (
+                f", e {formatar_numero(geral['qtd_nao_pode_perder'])} clientes que gastavam bem "
+                "pararam de vir."
+                if geral["qtd_nao_pode_perder"]
+                else "."
+            )
+        )
     prioridades = [a for a in achados if a.tipo != "info"][:qtd_achados]
     if prioridades:
         itens = [f"{a.tema.lower()} ({junto(a.valor)})" for a in prioridades]

@@ -47,10 +47,19 @@ gasto_total AS (
     CROSS JOIN analise.referencia AS r
     GROUP BY g.id_cliente
 ),
-motos AS (
-    SELECT id_cliente, count(DISTINCT placa) AS qtd_motos, mode(moto) AS moto_principal
-    FROM analise.ordens_concluidas
-    WHERE id_cliente IS NOT NULL
+motos AS (  -- moto principal = a mais frequente; empate: a primeira em ordem alfabética
+    SELECT
+        id_cliente,
+        count(DISTINCT placa) AS qtd_motos,
+        arg_max(moto, (vezes, -rank_moto)) AS moto_principal
+    FROM (
+        SELECT
+            id_cliente, placa, moto,
+            count(*) OVER (PARTITION BY id_cliente, moto) AS vezes,
+            dense_rank() OVER (ORDER BY moto) AS rank_moto
+        FROM analise.ordens_concluidas
+        WHERE id_cliente IS NOT NULL
+    )
     GROUP BY id_cliente
 ),
 perfil AS (

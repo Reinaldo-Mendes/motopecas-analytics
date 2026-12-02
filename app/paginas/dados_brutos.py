@@ -3,7 +3,7 @@
 import streamlit as st
 
 from componentes import cabecalho, secao
-from dados import RAIZ, consultar
+from dados import RAIZ, banco_enviado, consultar
 from formatacao import formatar_data, formatar_moeda, formatar_numero
 
 URL_CSVS = "https://github.com/Reinaldo-Mendes/motopecas-analytics/tree/main/data/raw"
@@ -16,10 +16,15 @@ TABELAS = {
     "Produtos": "produtos",
 }
 
+demonstracao = banco_enviado() is None
 cabecalho(
     "Dados brutos",
-    "Como os dados saem do sistema da loja (ERP), antes de qualquer limpeza. Tudo fictício, "
-    "gerado por script, mas com a bagunça de uma exportação real.",
+    "Como os dados saem do sistema da loja (ERP), antes de qualquer limpeza. "
+    + (
+        "Tudo fictício, gerado por script, mas com a bagunça de uma exportação real."
+        if demonstracao
+        else "Aqui, os dados da planilha que você enviou."
+    ),
 )
 
 contagens = consultar(
@@ -67,7 +72,9 @@ with aba_datas:
 with aba_telefones:
     st.write(
         "Cada atendente digita de um jeito. Tudo vira só dígitos com DDD; quem veio sem DDD "
-        "ganha o 35 da cidade. Padrão: 9 = um dígito."
+        f"ganha o {consultar('SELECT ddd_padrao FROM bruto.parametros').ddd_padrao.iloc[0]}"
+        + (" da cidade" if demonstracao else "")
+        + ". Padrão: 9 = um dígito."
     )
     telefones = consultar("SELECT * FROM analise.exemplo_telefones")
     st.dataframe(
@@ -137,7 +144,9 @@ with aba_precos:
 # ---- Arquivos completos ----
 secao(
     "Os arquivos como chegaram",
-    "Separados por ponto e vírgula, decimal com vírgula, sem nenhum tratamento.",
+    "Separados por ponto e vírgula, decimal com vírgula, sem nenhum tratamento."
+    if demonstracao
+    else "Cada aba da planilha enviada, sem nenhum tratamento.",
 )
 rotulo = st.pills("Arquivo", list(TABELAS), default="Vendas") or "Vendas"
 tabela = TABELAS[rotulo]
@@ -145,11 +154,12 @@ bruto = consultar(f"SELECT * FROM bruto.{tabela}")
 st.caption(f"`{tabela}.csv`: {formatar_numero(len(bruto))} linhas, {len(bruto.columns)} colunas.")
 # célula vazia no CSV aparece vazia (e não "None")
 st.dataframe(bruto.fillna(""), hide_index=True, height=420)
-st.download_button(
-    f"Baixar {tabela}.csv",
-    (RAIZ / "data" / "raw" / f"{tabela}.csv").read_bytes(),
-    file_name=f"{tabela}.csv",
-    mime="text/csv",
-    icon=":material/download:",
-)
-st.markdown(f"Os mesmos arquivos estão no [GitHub do projeto]({URL_CSVS}).")
+if demonstracao:  # os arquivos para baixar são os da demonstração, que estão no projeto
+    st.download_button(
+        f"Baixar {tabela}.csv",
+        (RAIZ / "data" / "raw" / f"{tabela}.csv").read_bytes(),
+        file_name=f"{tabela}.csv",
+        mime="text/csv",
+        icon=":material/download:",
+    )
+    st.markdown(f"Os mesmos arquivos estão no [GitHub do projeto]({URL_CSVS}).")

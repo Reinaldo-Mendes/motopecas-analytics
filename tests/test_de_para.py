@@ -1,0 +1,208 @@
+"""Testes do de-para: sugerir qual arquivo é cada tabela e qual coluna é cada campo do painel."""
+
+import io
+
+import pytest
+from streamlit.testing.v1 import AppTest
+
+from planilha import (
+    ABAS,
+    aplicar_de_para,
+    conferir_banco,
+    ler_arquivos,
+    ler_csv,
+    montar_banco,
+    normalizar,
+    semelhanca,
+    sugerir_de_para,
+    tipo_pelo_documento,
+)
+from test_planilha import PASTA_APP, brutos_recentes
+
+PAGINAS = ["visao_geral", "estoque", "vendas", "oficina", "clientes", "dados_brutos"]
+
+# Como um ERP poderia exportar cada tabela: nome do arquivo e nome de cada coluna.
+EXPORTACAO_ERP = {
+    "vendas": (
+        "Relatorio_Vendas",
+        {
+            "numero_pedido": "Nº Pedido",
+            "data": "Dt. Emissão",
+            "id_cliente": "Cód. Cliente",
+            "sku": "Cód. Produto",
+            "quantidade": "Qtde",
+            "preco_unitario": "Vlr. Unit.",
+            "desconto_pct": "Desconto",
+            "forma_pagamento": "Forma de Pagamento",
+        },
+    ),
+    "produtos": (
+        "Cadastro de Produtos",
+        {
+            "sku": "Código",
+            "descricao": "Descrição",
+            "categoria": "Grupo",
+            "marca": "Fabricante",
+            "compatibilidade": "Aplicação",
+            "custo": "Preço de Custo",
+            "preco_venda": "Preço de Venda",
+            "estoque_atual": "Saldo Estoque",
+            "estoque_minimo": "Estoque Mín.",
+            "data_cadastro": "Data Cadastro",
+        },
+    ),
+    "clientes": (
+        "clientes_export",
+        {
+            "id_cliente": "Código",
+            "nome": "Nome / Razão Social",
+            "cpf_cnpj": "CPF/CNPJ",
+            "tipo_pessoa": "Tipo",
+            "telefone": "Celular",
+            "email": "E-mail",
+            "cidade": "Município",
+            "uf": "UF",
+            "data_cadastro": "Cadastrado em",
+        },
+    ),
+    "ordens_servico": (
+        "OS",
+        {
+            "numero_os": "Nº OS",
+            "data_abertura": "Data Entrada",
+            "data_conclusao": "Data Saída",
+            "status": "Situação",
+            "id_cliente": "Cliente",
+            "moto": "Veículo",
+            "placa": "Placa",
+            "servico": "Serviço",
+            "mecanico": "Técnico",
+            "valor_mao_obra": "Mão de Obra",
+            "forma_pagamento": "Pagamento",
+        },
+    ),
+    "itens_os": (
+        "Pecas_OS",
+        {
+            "numero_os": "OS",
+            "sku": "Produto",
+            "quantidade": "Quant.",
+            "preco_unitario": "Valor Unitário",
+        },
+    ),
+}
+
+
+@pytest.fixture(scope="module")
+def recortes():
+    return brutos_recentes(3)
+
+
+@pytest.fixture(scope="module")
+def exportacao(recortes):
+    """Um CSV por tabela, com os nomes do 'ERP', separadores e codificações diferentes."""
+    arquivos = []
+    for aba in ABAS:
+        nome, colunas = EXPORTACAO_ERP[aba.tabela]
+        dados = recortes[aba.tabela].rename(columns=colunas)
+        separador = "," if aba.tabela == "clientes" else ";"
+        codificacao = "latin-1" if aba.tabela == "produtos" else "utf-8-sig"
+        arquivo = io.BytesIO(dados.to_csv(sep=separador, index=False).encode(codificacao))
+        arquivo.name = f"{nome}.csv"
+        arquivos.append(arquivo)
+    folhas, problemas = ler_arquivos(arquivos)
+    assert problemas == []
+    return folhas
+
+
+def test_normalizar_tira_acento_pontuacao_e_maiusculas():
+    assert normalizar("Vlr. Unitário (R$)") == "vlr unitario r"
+    assert normalizar("Nº Pedido") == "no pedido"
+
+
+def test_semelhanca():
+    assert semelhanca("Qtde", "qtde") == 1
+    assert semelhanca("Data de emissão", "data emissao") > 0.8
+    assert semelhanca("Placa", "Quantidade") < 0.5
+
+
+def test_ler_csv_descobre_separador_e_acentos():
+    for separador, codificacao in [(";", "utf-8"), (",", "latin-1"), ("\t", "utf-8-sig")]:
+        texto = f"Código{separador}Descrição\nA1{separador}Óleo\n"
+        lido = ler_csv(texto.encode(codificacao))
+        assert list(lido.columns) == ["Código", "Descrição"]
+        assert lido.iloc[0].tolist() == ["A1", "Óleo"]
+
+
+def test_sugestao_reconhece_a_exportacao_do_erp(exportacao):
+    abas, colunas = sugerir_de_para(exportacao)
+    for aba in ABAS:
+        nome, esperado = EXPORTACAO_ERP[aba.tabela]
+        assert abas[aba.tabela] == nome
+        assert colunas[aba.tabela] == esperado, aba.tabela
+
+
+def test_exportacao_do_erp_da_o_mesmo_painel(exportacao, recortes):
+    abas, colunas = sugerir_de_para(exportacao)
+    tabelas, problemas = aplicar_de_para(exportacao, abas, colunas)
+    assert problemas == []
+    enviado, direto = montar_banco(tabelas), montar_banco(recortes)
+    for sql in (
+        "SELECT sum(faturamento), sum(lucro_bruto) FROM analise.faturamento_mensal",
+        "SELECT count(*), sum(gasto_total) FROM analise.clientes_perfil",
+    ):
+        assert enviado.execute(sql).fetchall() == direto.execute(sql).fetchall(), sql
+
+
+def test_mesma_folha_para_duas_tabelas(exportacao):
+    abas, colunas = sugerir_de_para(exportacao)
+    abas["itens_os"] = abas["vendas"]
+    _, problemas = aplicar_de_para(exportacao, abas, colunas)
+    assert problemas[0].startswith("**Relatorio_Vendas** foi escolhida para Vendas e Itens")
+
+
+@pytest.mark.parametrize(
+    ("documento", "tipo"),
+    [("12.345.678/0001-90", "PJ"), ("123.456.789-00", "PF"), (None, "PF")],
+)
+def test_tipo_pelo_documento(documento, tipo):
+    assert tipo_pelo_documento(documento) == tipo
+
+
+@pytest.fixture(scope="module")
+def banco_so_obrigatorias(recortes):
+    """Arquivos só com as colunas obrigatórias: as outras recebem o valor padrão."""
+    folhas = {aba.titulo: recortes[aba.tabela] for aba in ABAS}
+    abas = {aba.tabela: aba.titulo for aba in ABAS}
+    colunas = {
+        aba.tabela: {c.nome: (c.nome if c.obrigatoria else None) for c in aba.colunas}
+        for aba in ABAS
+    }
+    tabelas, problemas = aplicar_de_para(folhas, abas, colunas)
+    assert problemas == []
+    assert set(tabelas["vendas"].desconto_pct) == {"0"}
+    assert set(tabelas["ordens_servico"].status) == {"Concluída"}
+    con = montar_banco(tabelas)
+    assert conferir_banco(con) == []
+    return con
+
+
+def test_cpf_e_cnpj_definem_o_tipo_quando_nao_ha_coluna_de_tipo(recortes):
+    folhas = {aba.titulo: recortes[aba.tabela] for aba in ABAS}
+    abas = {aba.tabela: aba.titulo for aba in ABAS}
+    colunas = {aba.tabela: {c.nome: c.nome for c in aba.colunas} for aba in ABAS}
+    colunas["clientes"]["tipo_pessoa"] = None
+    tabelas, _ = aplicar_de_para(folhas, abas, colunas)
+    clientes = tabelas["clientes"]
+    com_documento = clientes[clientes.cpf_cnpj.notna()]
+    original = recortes["clientes"].loc[com_documento.index]
+    assert (com_documento.tipo_pessoa == original.tipo_pessoa).all()
+
+
+@pytest.mark.parametrize("pagina", PAGINAS)
+def test_paginas_so_com_colunas_obrigatorias(banco_so_obrigatorias, pagina):
+    app = AppTest.from_file(str(PASTA_APP / "Home.py"), default_timeout=60)
+    app.session_state["banco_enviado"] = banco_so_obrigatorias
+    app.run()
+    app.switch_page(f"paginas/{pagina}.py").run()
+    assert not app.exception, [e.value for e in app.exception]

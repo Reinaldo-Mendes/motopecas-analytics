@@ -109,7 +109,7 @@ explicando cada gráfico. `app/Home.py` monta o menu (`st.navigation`) e as pág
 | Oficina | Volume de OS, dia da semana mais cheio, orçamentos recusados, produção e prazo por mecânico, serviços e venda casada |
 | Clientes | Troca de óleo prevista para a semana, perfil descoberto pela frequência, visitas × gasto, intervalo entre visitas, segmentos RFM e a lista de quem sumiu, por prioridade |
 | Dados brutos | Os CSVs exatamente como saíram do ERP, o antes × depois de cada correção e o download dos arquivos |
-| Seus dados | Planilha modelo para baixar e preencher com os dados da loja; ao enviar, todo o painel passa a mostrar esses dados |
+| Seus dados | Envio dos arquivos da loja (do sistema ou da planilha modelo), de-para das colunas com sugestão automática e, ao confirmar, todo o painel com esses dados |
 
 Tipos de gráfico: barras (horizontais, agrupadas, empilhadas e 100%), linhas, rosca (pizza),
 dispersão, mapa de calor, treemap, cascata, histograma, curva ABC e minigráficos nos KPIs.
@@ -126,19 +126,28 @@ dos CSVs versionados.
 
 ### Seus dados (`src/planilha.py`)
 
-A página **Seus dados** oferece uma planilha modelo do Excel (.xlsx): uma aba de instruções e
-uma aba por tabela, com as mesmas colunas dos CSVs. A planilha preenchida passa pelos **mesmos
-SQL** de limpeza e métricas, então datas em formatos mistos, telefones sem DDD, cadastros
-duplicados e preços zerados são corrigidos do mesmo jeito.
+A página **Seus dados** monta o painel com os dados de uma loja de verdade. Dá para enviar os
+arquivos **como saíram do sistema** (um .xlsx com várias abas ou um .csv por tabela) ou
+preencher a **planilha modelo** (uma aba de instruções e uma aba por tabela).
 
-- Os dados enviados vão para um DuckDB **em memória**, guardado na sessão daquela aba do
-  navegador. Nada é gravado em disco, e as consultas dessa sessão não passam pelo cache
-  compartilhado do Streamlit.
-- Antes de montar o painel, a planilha é conferida: abas e colunas obrigatórias, abas vazias e
-  pelo menos 2 meses completos de vendas. Os problemas aparecem em português, sem erro técnico.
+- **De-para com sugestão automática:** para cada tabela, o app sugere qual aba ou arquivo é ela,
+  e para cada coluna do painel, qual coluna do arquivo corresponde. A sugestão compara os nomes
+  sem acento e sem pontuação, com uma lista de sinônimos comuns em ERPs ("Qtde", "Vlr. Unit.",
+  "Dt. Emissão", "Cód. Produto"...), e liga primeiro os pares mais parecidos. A pessoa confere,
+  corrige nas caixas de seleção e vê as primeiras linhas antes de montar o painel.
+- **CSV de qualquer sistema:** o separador (`;`, `,` ou tab) e a codificação dos acentos são
+  descobertos sozinhos.
+- **Colunas opcionais** (desconto, forma de pagamento, categoria, status da OS...) recebem um
+  valor padrão quando não existem no arquivo. Sem a coluna de tipo, CPF ou CNPJ define se o
+  cliente é pessoa física ou empresa. Os achados que dependem de um dado ausente saem do painel.
+- Os dados passam pelos **mesmos SQL** de limpeza e métricas da demonstração e vão para um
+  DuckDB **em memória**, guardado na sessão daquela aba do navegador. Nada é gravado em disco, e
+  as consultas dessa sessão não passam pelo cache compartilhado do Streamlit.
+- Antes de montar o painel, o app confere colunas obrigatórias, abas vazias e pelo menos 2 meses
+  completos de vendas. Os problemas aparecem em português, sem erro técnico.
 - Telefone sem DDD recebe o 11 (na demonstração, o 35 da cidade fictícia).
-- Loja sem oficina: as abas de OS ficam vazias (ou são apagadas). A página Oficina avisa que
-  não há dados, e os achados, KPIs e gráficos que dependem das OS saem do painel.
+- Loja sem oficina: sem as tabelas de OS, a página Oficina avisa que não há dados, e os achados,
+  KPIs e gráficos que dependem das OS saem do painel.
 
 ## Bot do Telegram (`src/bot_telegram.py`)
 
@@ -189,4 +198,5 @@ uv export --no-dev --no-hashes --no-emit-project --format requirements-txt -o re
 
 - Migrar as transformações SQL para dbt
 - Conectar a uma exportação real de ERP (Bling, Tiny) no lugar do gerador
-- Planilha enviada: ligar colunas com outros nomes (de-para)
+- Dados enviados: formatos prontos de ERPs conhecidos (Bling, Tiny) e tradução de valores
+  (ex.: status "Finalizada" = "Concluída")

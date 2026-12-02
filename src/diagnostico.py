@@ -329,52 +329,75 @@ def tem_oficina(con: duckdb.DuckDBPyConnection) -> bool:
 
 
 def achados_da_oficina(con: duckdb.DuckDBPyConnection) -> list[Achado]:
-    """Achados que dependem das ordens de serviço (OS)."""
+    """Achados que dependem das ordens de serviço (OS).
+
+    Cada um só entra se os dados permitem: planilha enviada sem a moto dos produtos, sem OS
+    canceladas ou com outros nomes de serviço não tem como calcular todos.
+    """
     cancel = resumo_cancelamentos(con)
     casada = resumo_venda_casada(con)
     por_moto = resumo_estoque_moto(con)
-    return [
-        Achado(
-            "Estoque fora da frota",
-            formatar_pct(por_moto["participacao_parado"], 0),
-            "do estoque parado é de peças para "
-            f"{juntar([modelo(m) for m in por_moto['motos']])}, que são só "
-            f"{formatar_pct(por_moto['participacao_os'], 0)} das motos atendidas na oficina. "
-            "Para essas motos, vale comprar sob encomenda.",
-            "alerta",
-            "estoque",
-            float(por_moto["valor_parado"]),
-        ),
-        Achado(
-            "Orçamentos recusados",
-            formatar_moeda_curta(cancel["valor_perdido"]),
-            f"em OS canceladas nos últimos 12 meses. Acima de R$ 500 o cliente desiste "
-            f"{formatar_pct(cancel['taxa_caro'], 0)} das vezes, contra "
-            f"{formatar_pct(cancel['taxa_barato'], 0)} até R$ 150: parcelar ou dividir o "
-            "serviço em etapas segura a venda.",
-            "alerta",
-            "oficina",
-            float(cancel["valor_perdido"]),
-        ),
-        Achado(
-            "Venda casada",
-            f"+{formatar_moeda_curta(casada['receita_potencial'])}/ano",
-            "se a oficina oferecesse a peça que combina com cada serviço. Hoje só "
-            f"{formatar_pct(casada['pares'][0]['taxa_atual'], 0)} das trocas de óleo levam "
-            "filtro"
-            + (
-                ", e "
-                + juntar([p["item"].lower() for p in casada["pares"] if p["qtd_com_item"] == 0])
-                + " nunca saem junto com o serviço"
-                if any(p["qtd_com_item"] == 0 for p in casada["pares"])
-                else ""
-            )
-            + ".",
-            "oportunidade",
-            "oficina",
-            float(casada["receita_potencial"]),
-        ),
-    ]
+    achados = []
+    if por_moto["motos"] and por_moto["valor_parado"]:
+        achados.append(achado_estoque_fora_da_frota(por_moto))
+    if cancel["valor_perdido"]:
+        achados.append(achado_orcamentos(cancel))
+    if casada["receita_potencial"]:
+        achados.append(achado_venda_casada(casada))
+    return achados
+
+
+def achado_estoque_fora_da_frota(por_moto: dict) -> Achado:
+    """Estoque parado em peças de motos que quase não passam pela oficina."""
+    return Achado(
+        "Estoque fora da frota",
+        formatar_pct(por_moto["participacao_parado"], 0),
+        "do estoque parado é de peças para "
+        f"{juntar([modelo(m) for m in por_moto['motos']])}, que são só "
+        f"{formatar_pct(por_moto['participacao_os'], 0)} das motos atendidas na oficina. "
+        "Para essas motos, vale comprar sob encomenda.",
+        "alerta",
+        "estoque",
+        float(por_moto["valor_parado"]),
+    )
+
+
+def achado_orcamentos(cancel: dict) -> Achado:
+    """Valor perdido em orçamentos recusados (OS canceladas)."""
+    return Achado(
+        "Orçamentos recusados",
+        formatar_moeda_curta(cancel["valor_perdido"]),
+        f"em OS canceladas nos últimos 12 meses. Acima de R$ 500 o cliente desiste "
+        f"{formatar_pct(cancel['taxa_caro'], 0)} das vezes, contra "
+        f"{formatar_pct(cancel['taxa_barato'], 0)} até R$ 150: parcelar ou dividir o "
+        "serviço em etapas segura a venda.",
+        "alerta",
+        "oficina",
+        float(cancel["valor_perdido"]),
+    )
+
+
+def achado_venda_casada(casada: dict) -> Achado:
+    """Receita que a oficina ganharia oferecendo a peça que combina com cada serviço."""
+    principal = casada["pares"][0]  # o par de maior potencial (a view já vem ordenada)
+    return Achado(
+        "Venda casada",
+        f"+{formatar_moeda_curta(casada['receita_potencial'])}/ano",
+        "se a oficina oferecesse a peça que combina com cada serviço. Hoje só "
+        f"{formatar_pct(principal['taxa_atual'], 0)} das OS de "
+        f"{principal['servico'].lower()} levam {principal['item'].lower()}"
+        + (
+            ", e "
+            + juntar([p["item"].lower() for p in casada["pares"] if p["qtd_com_item"] == 0])
+            + " nunca saem junto com o serviço"
+            if any(p["qtd_com_item"] == 0 for p in casada["pares"])
+            else ""
+        )
+        + ".",
+        "oportunidade",
+        "oficina",
+        float(casada["receita_potencial"]),
+    )
 
 
 def principais_achados(con: duckdb.DuckDBPyConnection) -> list[Achado]:
@@ -390,17 +413,19 @@ def principais_achados(con: duckdb.DuckDBPyConnection) -> list[Achado]:
     )
     oficina = tem_oficina(con)
 
-    achados = [
-        Achado(
-            "Estoque parado",
-            formatar_moeda_curta(estoque["valor_parado"]),
-            f"em {estoque['qtd_sem_giro']} itens que não vendem há 6 meses ou mais. Promoção, "
-            "kit ou devolução ao fornecedor liberam esse dinheiro.",
-            "alerta",
-            "estoque",
-            float(estoque["valor_parado"]),
-        ),
-    ]
+    achados = []
+    if estoque["valor_parado"]:  # dados enviados podem não ter nada parado há 6+ meses
+        achados.append(
+            Achado(
+                "Estoque parado",
+                formatar_moeda_curta(estoque["valor_parado"]),
+                f"em {estoque['qtd_sem_giro']} itens que não vendem há 6 meses ou mais. Promoção, "
+                "kit ou devolução ao fornecedor liberam esse dinheiro.",
+                "alerta",
+                "estoque",
+                float(estoque["valor_parado"]),
+            )
+        )
     if oficina:  # planilha enviada por loja sem oficina: sem os achados que dependem das OS
         achados += achados_da_oficina(con)
     if estoque["qtd_em_falta"]:
@@ -429,35 +454,40 @@ def principais_achados(con: duckdb.DuckDBPyConnection) -> list[Achado]:
                 float(clientes["gasto_motoboys_sumidos"]),
             )
         )
-    achados += [
-        Achado(
-            "Desconto sem critério",
-            formatar_moeda_curta(desconto["valor_desconto"]),
-            "em descontos no balcão em 12 meses, dados em "
-            f"{formatar_pct(desconto['pct_min'], 0)} a {formatar_pct(desconto['pct_max'], 0)} "
-            "dos pedidos de todo tipo de cliente. E o pedido com desconto não é maior: ticket de "
-            f"{formatar_moeda(desconto['ticket_com_desconto'])}, contra "
-            f"{formatar_moeda(desconto['ticket_sem_desconto'])} sem desconto.",
-            "oportunidade",
-            "vendas",
-            float(desconto["valor_desconto"]),
-        ),
-        Achado(
-            "Taxa do cartão",
-            formatar_moeda_curta(pagamento["custo_credito"]),
-            "por ano em taxa do cartão de crédito (estimativa de "
-            f"{formatar_pct(pagamento['taxa_credito'])} sobre "
-            f"{formatar_pct(pagamento['participacao_credito'], 0)} do faturamento). Dar o "
-            "desconto só no PIX troca um custo pelo outro.",
-            "oportunidade",
-            "vendas",
-            float(pagamento["custo_credito"]),
-        ),
-    ]
+    if desconto["valor_desconto"] and desconto["ticket_com_desconto"] is not None:
+        achados.append(
+            Achado(
+                "Desconto sem critério",
+                formatar_moeda_curta(desconto["valor_desconto"]),
+                "em descontos no balcão em 12 meses, dados em "
+                f"{formatar_pct(desconto['pct_min'], 0)} a {formatar_pct(desconto['pct_max'], 0)} "
+                "dos pedidos de todo tipo de cliente. E o pedido com desconto não é maior: "
+                f"ticket de {formatar_moeda(desconto['ticket_com_desconto'])}, contra "
+                f"{formatar_moeda(desconto['ticket_sem_desconto'] or 0)} sem desconto.",
+                "oportunidade",
+                "vendas",
+                float(desconto["valor_desconto"]),
+            )
+        )
+    if pagamento["custo_credito"]:  # sem a forma de pagamento, não dá para estimar a taxa
+        achados.append(
+            Achado(
+                "Taxa do cartão",
+                formatar_moeda_curta(pagamento["custo_credito"]),
+                "por ano em taxa do cartão de crédito (estimativa de "
+                f"{formatar_pct(pagamento['taxa_credito'])} sobre "
+                f"{formatar_pct(pagamento['participacao_credito'], 0)} do faturamento). Dar o "
+                "desconto só no PIX troca um custo pelo outro.",
+                "oportunidade",
+                "vendas",
+                float(pagamento["custo_credito"]),
+            )
+        )
     achados.sort(key=lambda a: a.impacto, reverse=True)
 
-    if oficina:
-        prazo = resumo_prazo(con)
+    prazo = resumo_prazo(con) if oficina else {}
+    # sem data de conclusão ou com um mecânico só (dados enviados), não há prazo a comparar
+    if prazo.get("dias_medios") is not None and prazo.get("dias_demais") is not None:
         achados.append(
             Achado(
                 "Prazo da oficina",

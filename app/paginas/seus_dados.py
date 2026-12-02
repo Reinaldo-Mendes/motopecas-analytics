@@ -1,16 +1,29 @@
 """Seus dados: baixar a planilha modelo, preencher com os dados da loja e ver o painel com eles."""
 
+import duckdb
+import pandas as pd
 import streamlit as st
 
 from componentes import cabecalho, link_pagina, secao
 from dados import CHAVE_ENVIADOS, banco_enviado
 from formatacao import formatar_numero
-from planilha import ABAS, conferir_banco, gerar_modelo, ler_planilha, montar_banco
+from planilha import (
+    ABAS,
+    aplicar_de_para,
+    conferir_banco,
+    gerar_modelo,
+    ler_arquivos,
+    montar_banco,
+    sugerir_abas,
+    sugerir_colunas,
+)
+
+NENHUMA = "— nenhuma —"
 
 cabecalho(
     "Seus dados",
-    "Veja este mesmo painel com os dados da sua loja: baixe a planilha modelo, cole os dados "
-    "exportados do seu sistema e envie.",
+    "Veja este mesmo painel com os dados da sua loja: envie os arquivos exportados do seu "
+    "sistema e confira as colunas.",
 )
 st.info(
     "Os dados enviados ficam só na memória desta aba do navegador: não são gravados em disco "
@@ -31,50 +44,145 @@ def modelo() -> bytes:
     return gerar_modelo()
 
 
-# ---- 1. Baixar ----
-secao("1. Baixe a planilha modelo")
+# ---- 1. Preparar os dados ----
+secao(
+    "1. Separe os dados",
+    "Dois caminhos: envie os arquivos como saíram do sistema da loja (um .xlsx com várias abas "
+    "ou um .csv por tabela), ou preencha a planilha modelo.",
+)
+for aba in ABAS:
+    st.markdown(f"- **{aba.titulo}**: {aba.descricao}")
 st.download_button(
     "Baixar planilha modelo (.xlsx)",
     modelo(),
     file_name="modelo_motopecas.xlsx",
     mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
     icon=":material/download:",
-    type="primary",
 )
-
-# ---- 2. Preencher ----
-secao(
-    "2. Preencha as abas",
-    "A aba Instruções explica cada coluna, com um exemplo. Não precisa arrumar os dados antes: "
-    "datas em formatos diferentes, telefones sem DDD (código de área), cadastros duplicados e "
-    "preços zerados são corrigidos automaticamente.",
-)
-for aba in ABAS:
-    st.markdown(f"- **{aba.titulo}**: {aba.descricao}")
 st.caption(
-    "Dicas: mantenha os nomes das abas e a primeira linha (cabeçalho) como estão; colunas a mais "
-    "são ignoradas. Formate CPF e CNPJ como texto, senão o Excel apaga os zeros do começo."
+    "Não precisa arrumar os dados antes: datas em formatos diferentes, telefones sem DDD "
+    "(código de área), cadastros duplicados e preços zerados são corrigidos automaticamente. "
+    "Na planilha modelo, a aba Instruções explica cada coluna."
 )
 
-# ---- 3. Enviar ----
-secao("3. Envie a planilha preenchida")
-arquivo = st.file_uploader("Planilha preenchida", type=["xlsx"], label_visibility="collapsed")
+# ---- 2. Enviar ----
+secao("2. Envie os arquivos")
+arquivos = st.file_uploader(
+    "Arquivos", type=["xlsx", "csv"], accept_multiple_files=True, label_visibility="collapsed"
+)
+assinatura = tuple(a.file_id for a in arquivos)
 
-if arquivo is not None and st.session_state.get("arquivo_enviado") != arquivo.file_id:
-    with st.spinner("Lendo e limpando os dados..."):
-        tabelas, problemas = ler_planilha(arquivo)
+
+def folhas_enviadas() -> tuple[dict, list[str]]:
+    """Lê os arquivos uma vez só por envio: cada toque na tela roda a página de novo."""
+    guardado = st.session_state.get("folhas_enviadas")
+    if guardado is None or guardado[0] != assinatura:
+        with st.spinner("Lendo os arquivos..."):
+            guardado = (assinatura, *ler_arquivos(arquivos))
+        st.session_state["folhas_enviadas"] = guardado
+    return guardado[1], guardado[2]
+
+
+def valor_escolhido(chave: str, sugestao: str | None) -> str | None:
+    """O que está na caixa de seleção (ou a sugestão, antes de a caixa existir)."""
+    escolha = st.session_state.get(chave, sugestao or NENHUMA)
+    return None if escolha == NENHUMA else escolha
+
+
+def caixa(rotulo: str, opcoes: list[str], chave: str, sugestao: str | None, ajuda: str) -> None:
+    """Caixa de seleção com 'nenhuma' no topo, começando na sugestão."""
+    opcoes = [NENHUMA, *opcoes]
+    inicial = sugestao if sugestao in opcoes else NENHUMA
+    st.selectbox(rotulo, opcoes, index=opcoes.index(inicial), key=chave, help=ajuda)
+
+
+def conferir_de_para(folhas: dict) -> None:
+    """Passo 3: mostra o de-para sugerido para a pessoa conferir, e monta o painel."""
+    secao(
+        "3. Confira as ligações",
+        "Ligamos cada coluna do painel à coluna do seu arquivo com o nome mais parecido. "
+        "Confira e corrija o que estiver errado. * = obrigatória.",
+    )
+    sufixo = str(abs(hash(assinatura)))  # chaves novas a cada envio: sugestões novas
+    abas_sugeridas = sugerir_abas(folhas)
+    abas, colunas = {}, {}
+    for aba in ABAS:
+        chave_aba = f"aba_{aba.tabela}_{sufixo}"
+        caixa(
+            f"{aba.titulo}{' *' if aba.obrigatoria else ''}",
+            list(folhas),
+            chave_aba,
+            abas_sugeridas[aba.tabela],
+            f"Qual aba ou arquivo tem: {aba.descricao[0].lower()}{aba.descricao[1:]}",
+        )
+        nome = valor_escolhido(chave_aba, abas_sugeridas[aba.tabela])
+        abas[aba.tabela] = nome
+        if nome is None:
+            continue
+        folha = folhas[nome]
+        sugeridas = sugerir_colunas(aba, list(folha.columns))
+        chaves = {c.nome: f"col_{aba.tabela}_{c.nome}_{nome}_{sufixo}" for c in aba.colunas}
+        ligacao = {c: valor_escolhido(chaves[c], sugeridas[c]) for c in chaves}
+        faltam = [c.nome for c in aba.colunas if c.obrigatoria and not ligacao[c.nome]]
+        ligadas = sum(v is not None for v in ligacao.values())
+        resumo = f"{ligadas} de {len(aba.colunas)} ligadas"
+        if faltam:
+            resumo += f" · falta: {', '.join(faltam)}"
+        with st.expander(f"Colunas de {aba.titulo}: {resumo}", expanded=bool(faltam)):
+            for col in aba.colunas:
+                ajuda = col.descricao
+                if not col.obrigatoria and col.padrao:
+                    ajuda += f". Sem coluna ligada, vale: {col.padrao}"
+                caixa(
+                    f"{col.nome}{' *' if col.obrigatoria else ''}",
+                    list(folha.columns),
+                    chaves[col.nome],
+                    sugeridas[col.nome],
+                    ajuda,
+                )
+            ligacao = {c: valor_escolhido(chaves[c], sugeridas[c]) for c in chaves}
+            previa = {c: folha[o].head(3).tolist() for c, o in ligacao.items() if o}
+            if previa:
+                st.caption("Primeiras linhas, já com os nomes do painel:")
+                st.dataframe(pd.DataFrame(previa).fillna("").astype(str), hide_index=True)
+        colunas[aba.tabela] = ligacao
+
+    if st.button("Montar o painel com estes dados", type="primary", icon=":material/play_arrow:"):
+        montar(folhas, abas, colunas)
+
+
+def montar(folhas: dict, abas: dict, colunas: dict) -> None:
+    """Aplica o de-para, limpa, calcula e guarda o banco na sessão."""
+    with st.spinner("Limpando os dados e calculando as métricas..."):
+        tabelas, problemas = aplicar_de_para(folhas, abas, colunas)
         con = None
         if not problemas:
-            con = montar_banco(tabelas)
-            problemas = conferir_banco(con)
+            try:
+                con = montar_banco(tabelas)
+                problemas = conferir_banco(con)
+            except duckdb.Error as erro:  # ex.: letras numa coluna que deveria ser número
+                problemas = [
+                    "Algum valor não está no formato esperado (por exemplo, letras numa coluna "
+                    "de número ou de código). Confira as ligações acima. Detalhe técnico: "
+                    f"`{str(erro).splitlines()[0][:200]}`"
+                ]
     if problemas:
-        st.error("Não deu para montar o painel com esta planilha:", icon=":material/error:")
+        st.error("Ainda não deu para montar o painel:", icon=":material/error:")
         st.markdown("\n".join(f"- {p}" for p in problemas))
-    else:
-        st.session_state[CHAVE_ENVIADOS] = con
-        st.session_state["arquivo_enviado"] = arquivo.file_id
-        st.session_state["nome_arquivo_enviado"] = arquivo.name
-        st.rerun()  # roda de novo para o aviso do topo e esta página já mostrarem os dados novos
+        return
+    st.session_state[CHAVE_ENVIADOS] = con
+    st.session_state["arquivo_enviado"] = assinatura
+    st.session_state["nome_arquivo_enviado"] = ", ".join(a.name for a in arquivos)
+    st.rerun()  # roda de novo para o aviso do topo e esta página já mostrarem os dados novos
+
+
+if arquivos and st.session_state.get("arquivo_enviado") != assinatura:
+    folhas, problemas = folhas_enviadas()
+    if problemas:
+        st.error("Problema com os arquivos:", icon=":material/error:")
+        st.markdown("\n".join(f"- {p}" for p in problemas))
+    if folhas:
+        conferir_de_para(folhas)
 
 con = banco_enviado()
 if con is not None:

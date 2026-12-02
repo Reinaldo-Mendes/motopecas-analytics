@@ -121,8 +121,8 @@ def test_aba_ou_coluna_faltando(recortes):
     arquivo.seek(0)
     _, problemas = ler_planilha(arquivo)
     assert problemas == [
-        "Na aba **Produtos** faltam as colunas: custo.",
-        "Falta a aba **Clientes**.",
+        "Em **Produtos**, ligue as colunas obrigatórias: custo.",
+        "Escolha qual aba ou arquivo tem **Clientes**.",
     ]
 
 
@@ -236,4 +236,4 @@ def test_itens_de_os_sem_ordens(recortes):
     arquivo.seek(0)
     _, problemas = ler_planilha(arquivo)
     assert len(problemas) == 1
-    assert "Itens das OS** tem peças" in problemas[0]
+    assert "Há **Itens das OS**, mas nenhuma **Ordem de serviço**" in problemas[0]

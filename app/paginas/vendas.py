@@ -301,13 +301,16 @@ mostrar(
         ]
     ],
 )
-st.caption(
-    "A mesma fatia de pedidos recebe desconto em todo tipo de cliente, e o pedido com desconto "
-    f"não é maior ({formatar_moeda(desconto['ticket_com_desconto'])} contra "
-    f"{formatar_moeda(desconto['ticket_sem_desconto'])}). Ou seja: o desconto não segue critério "
-    "e não está comprando venda maior. Uma regra simples (só no PIX, ou só acima de um valor) "
-    "devolve parte desse dinheiro."
-)
+if desconto["ticket_com_desconto"] is None:  # dados enviados sem a coluna de desconto
+    st.caption("Nenhum pedido com desconto registrado nos últimos 12 meses.")
+else:
+    st.caption(
+        "A mesma fatia de pedidos recebe desconto em todo tipo de cliente, e o pedido com "
+        f"desconto não é maior ({formatar_moeda(desconto['ticket_com_desconto'])} contra "
+        f"{formatar_moeda(desconto['ticket_sem_desconto'] or 0)}). Ou seja: o desconto não segue "
+        "critério e não está comprando venda maior. Uma regra simples (só no PIX, ou só acima "
+        "de um valor) devolve parte desse dinheiro."
+    )
 
 # ---- Formas de pagamento (sempre 12 meses) ----
 secao(
@@ -315,18 +318,20 @@ secao(
     "Últimos 12 meses, balcão + oficina. As taxas são estimativas: troque pelas do contrato.",
 )
 recebimentos = consultar("SELECT * FROM analise.recebimentos")
+# forma de pagamento sem premissa de taxa (ex.: "Não informado" nos dados enviados) custa 0
+recebimentos["custo_estimado"] = recebimentos.custo_estimado.fillna(0)
 pagamento = calcular("resumo_recebimentos", resumo_recebimentos)
 col1, col2 = st.columns(2)
 col1.metric(
     "Custo estimado das taxas",
-    formatar_moeda_curta(pagamento["custo_total"]),
+    formatar_moeda_curta(pagamento["custo_total"] or 0),
     border=True,
     help="Maquininha (débito e crédito) e tarifa de boleto, pelas premissas da tabela.",
 )
 col2.metric(
     "Só o cartão de crédito",
-    formatar_moeda_curta(pagamento["custo_credito"]),
-    f"{formatar_pct(pagamento['participacao_credito'], 0)} do faturamento",
+    formatar_moeda_curta(pagamento["custo_credito"] or 0),
+    f"{formatar_pct(pagamento['participacao_credito'] or 0, 0)} do faturamento",
     delta_color="off",
     delta_arrow="off",
     border=True,
@@ -364,7 +369,7 @@ mostrar(
         **{
             "% do faturamento": recebimentos.participacao.map(formatar_pct),
             "Taxa (premissa)": [
-                formatar_moeda(f) + " por boleto" if f else formatar_pct(p)
+                formatar_moeda(f) + " por boleto" if f else ("—" if pd.isna(p) else formatar_pct(p))
                 for p, f in zip(recebimentos.taxa_pct, recebimentos.taxa_fixa, strict=True)
             ],
             "Custo estimado": recebimentos.custo_estimado.map(formatar_moeda),

@@ -34,6 +34,14 @@ cabecalho(
 )
 
 clientes = consultar("SELECT * FROM analise.clientes_perfil WHERE perfil <> 'Sem compras'")
+if clientes.empty:  # dados enviados sem o código do cliente nas vendas e nas OS
+    st.info(
+        "Nenhuma venda ou OS está ligada a um cliente cadastrado, então não há o que mostrar "
+        "aqui. Para ver esta página, ligue a coluna id_cliente de Vendas (ou das Ordens de "
+        "serviço) na página Seus dados.",
+        icon=":material/info:",
+    )
+    st.stop()
 ordem_perfis = ["Motoboy", "Uso pessoal", "Frota"]
 
 perfil = st.segmented_control("Perfil", ["Todos", *ordem_perfis], default="Todos") or "Todos"

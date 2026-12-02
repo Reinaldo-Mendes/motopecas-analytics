@@ -68,6 +68,7 @@ def tipos_de_grafico(app) -> list[str]:
         ("vendas", "grafico_pagamento", "Pizza", "bar", "pie"),
         ("vendas", "grafico_sazonalidade", "Linhas", "heatmap", "scatter"),
         ("estoque", "grafico_parado", "Treemap", "bar", "treemap"),
+        ("clientes", "grafico_rfm", "Grade R × F", "bar", "heatmap"),
     ],
 )
 def test_seletor_troca_o_grafico(pagina, chave, opcao, tipo_antes, tipo_depois):

@@ -1,10 +1,10 @@
-"""Clientes: troca de óleo prevista, perfil descoberto pela frequência, quem sumiu e quem compra."""
+"""Clientes: troca de óleo prevista, perfil, segmentos RFM, quem sumiu e quem compra."""
 
 import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
 
-from componentes import cabecalho, secao
+from componentes import cabecalho, escolher_grafico, secao
 from dados import consultar
 from formatacao import (
     formatar_data,
@@ -15,11 +15,14 @@ from formatacao import (
     formatar_telefone,
 )
 from graficos import (
+    SERIES,
     STATUS,
     aplicar_layout,
+    barras_horizontais,
     dispersao,
     eixo_de_categorias,
     histograma,
+    mapa_de_calor,
     mostrar,
     roscas,
 )
@@ -244,27 +247,134 @@ st.caption(
     f"{LIMITE_DIAS}+ dias ficam fora do gráfico."
 )
 
+# ---- RFM: segmentos ----
+secao(
+    "Segmentos RFM: quem vale mais e quem está sumindo",
+    "RFM = Recência, Frequência e valor Monetário. Cada cliente ganha uma nota de 1 a 5 em cada "
+    "letra, e a combinação define o segmento e o que fazer com ele.",
+)
+rfm = consultar("SELECT * FROM analise.clientes_rfm")
+rfm = rfm if perfil == "Todos" else rfm[rfm.perfil == perfil]
+segmentos = consultar("SELECT * FROM analise.segmentos_rfm ORDER BY prioridade")
+SUMINDO = ["Não pode perder", "Esfriando", "Perdidos"]
+por_segmento = (
+    rfm.groupby("segmento")
+    .agg(clientes=("id_cliente", "size"), gasto=("gasto_12m", "sum"))
+    .reindex(segmentos.segmento, fill_value=0)
+)
+por_segmento["gasto"] = por_segmento.gasto.astype(float)
+
+visao = escolher_grafico(["Segmentos", "Grade R × F"], "grafico_rfm")
+if visao == "Segmentos":
+    fig = barras_horizontais(
+        por_segmento.index.tolist(),
+        por_segmento.clientes.tolist(),
+        "Clientes",
+        formato="%{x} clientes",
+        textos=[
+            f"{formatar_numero(n)} · {formatar_moeda_curta(g)}"
+            for n, g in zip(por_segmento.clientes, por_segmento.gasto, strict=True)
+        ],
+        cores=[SERIES[1] if s in SUMINDO else SERIES[0] for s in por_segmento.index],
+    )
+    fig.update_layout(margin={"r": 130})  # o texto "415 · R$ 168,9 mil" é mais longo
+    legenda_rfm = (
+        "Na ponta da barra: clientes · gasto nos últimos 12 meses. Em laranja, os segmentos de "
+        "quem está sumindo."
+    )
+else:
+    grade = (
+        pd.crosstab(rfm.nota_r, rfm.nota_f)
+        .reindex(index=[5, 4, 3, 2, 1], columns=[1, 2, 3, 4, 5], fill_value=0)
+        .rename(index=lambda r: f"R{r}", columns=lambda f: f"F{f}")
+    )
+    fig = mapa_de_calor(grade, "%{z} clientes", textos=grade)
+    fig.update_xaxes(title="F: frequência (5 = vem mais)")
+    fig.update_yaxes(title="R: recência (5 = no ritmo)")
+    legenda_rfm = (
+        "Cada célula conta os clientes com aquela nota de recência e de frequência. O canto de "
+        "baixo à direita (R1 e R2 com F4 e F5) é quem vinha muito e parou."
+    )
+mostrar(
+    fig,
+    pd.DataFrame(
+        {
+            "Segmento": por_segmento.index,
+            "Clientes": por_segmento.clientes.map(formatar_numero).to_numpy(),
+            "Gasto 12 meses": por_segmento.gasto.map(formatar_moeda).to_numpy(),
+            "O que fazer": segmentos.acao.to_numpy(),
+        }
+    ),
+)
+st.caption(legenda_rfm)
+with st.expander("Como as notas são calculadas"):
+    st.markdown(
+        "- **R (recência)** compara o tempo sem vir com o intervalo habitual **de cada "
+        "cliente**: 60 dias sem aparecer é normal para quem usa a moto no fim de semana, mas "
+        "grave para um motoboy. 5 = dentro do ritmo; 4 = até 1,5x; 3 = até 2x; 2 = até 4x; "
+        "1 = mais que isso.\n"
+        "- **F (frequência)** e **M (valor monetário)**: visitas e gasto nos 24 meses, com a "
+        "posição do cliente entre todos em 5 faixas iguais (5 = os 20% maiores).\n"
+        "- **Segmento**: R 1 ou 2 com F e M altos = *Não pode perder*; R 2 = *Esfriando*; "
+        "R 1 = *Perdidos*; R 4+ com F e M 4+ = *Campeões*; primeira visita há menos de 90 dias "
+        "= *Novos*; média de F e M 3+ = *Fiéis*; o resto = *Ocasionais*.\n"
+        "- O **código RFM** junta as três notas: 255 = sumindo, mas vinha muito e gastava bem."
+    )
+
 # ---- Lista de retorno ----
 secao(
     "Para ligar: clientes que começaram a sumir",
-    "Pararam de vir no último ano, dos que mais gastavam para os que menos.",
+    "Pararam de vir no último ano. Primeiro os que a loja não pode perder, depois os que estão "
+    "esfriando; dentro de cada grupo, de quem mais gastava para quem menos.",
 )
-lista = sumidos.sort_values("gasto_12m", ascending=False)
+lista = rfm[rfm.segmento.isin(SUMINDO) & (rfm.dias_desde_ultima_visita <= 365)].sort_values(
+    ["prioridade", "gasto_12m"], ascending=[True, False]
+)
 if lista.empty:
     st.success("Nenhum cliente sumido neste perfil.")
 else:
+    valiosos = lista[lista.segmento == "Não pode perder"]
+    col1, col2 = st.columns(2)
+    col1.metric(
+        "Não pode perder",
+        formatar_numero(len(valiosos)),
+        border=True,
+        help="Vinham muito e gastavam bem (F e M altos), mas pararam de vir.",
+    )
+    col2.metric(
+        "Gasto deles em 12 meses",
+        formatar_moeda_curta(valiosos.gasto_12m.sum()),
+        border=True,
+    )
     st.dataframe(
         lista.assign(
             Cliente=lista.nome,
-            Perfil=lista.perfil,
-            Status=lista.status,
             Telefone=lista.telefone.map(formatar_telefone),
+            Segmento=lista.segmento,
+            RFM=lista.codigo_rfm,
             Moto=lista.moto_principal.fillna("—"),
             **{
-                "Última visita": lista.ultima_visita.map(formatar_data),
+                "Sem vir há": [
+                    f"{d} dias ({formatar_numero(a, 1)}x o ritmo)"
+                    for d, a in zip(lista.dias_desde_ultima_visita, lista.atraso, strict=True)
+                ],
                 "Gasto 12 meses": lista.gasto_12m.map(formatar_moeda),
+                "O que fazer": lista.acao,
+                "Última visita": lista.ultima_visita.map(formatar_data),
             },
-        )[["Cliente", "Telefone", "Gasto 12 meses", "Perfil", "Status", "Última visita", "Moto"]],
+        )[
+            [
+                "Cliente",
+                "Telefone",
+                "Segmento",
+                "Sem vir há",
+                "Gasto 12 meses",
+                "O que fazer",
+                "RFM",
+                "Última visita",
+                "Moto",
+            ]
+        ],
         hide_index=True,
     )
     st.caption("Nomes e telefones fictícios.")

@@ -1,4 +1,4 @@
-"""Testes das views de métricas (src/sql/04 a 11).
+"""Testes das views de métricas (src/sql/04 a 12).
 
 Parte 1: um cenário pequeno, montado à mão, em que cada resultado esperado foi calculado
 "na ponta do lápis" (ver comentários). Parte 2: conferência contra o gabarito do gerador.
@@ -221,6 +221,71 @@ def test_perfil_e_status_dos_clientes(cenario):
     assert clientes[2] == ("Uso pessoal", "Ativo", 3, 95)  # (20/06/26 - 12/12/25) / 2
     assert clientes[3][:2] == ("Frota", "Ativo")
     assert clientes[4] == ("Motoboy", "Inativo", 6, 30)  # 181 dias sem vir > 4 x 30
+
+
+def test_rfm_do_cenario(cenario):
+    """percent_rank com 4 clientes = (posição - 1) / 3 -> notas 1, 2, 4 e 5 (6 vira 5).
+
+    Visitas 7, 3, 1, 6 -> F 5, 2, 1, 4.  Gasto 275, 300, 700, 150 -> M 2, 4, 5, 1.
+    Cliente 4: 181 dias sem vir / ritmo de 30 = 6x -> R1.
+    """
+    rfm = {
+        r[0]: r[1:]
+        for r in cenario.execute(
+            "SELECT id_cliente, codigo_rfm, segmento FROM analise.clientes_rfm"
+        ).fetchall()
+    }
+    assert rfm[1] == ("552", "Fiéis")  # média de F e M = 3,5
+    assert rfm[2] == ("524", "Fiéis")
+    assert rfm[3] == ("515", "Novos")  # primeira visita há menos de 90 dias
+    assert rfm[4] == ("141", "Perdidos")
+
+
+def test_segmentos_rfm():
+    """Ritmo de 30 dias para todos, referência em 30/11/26.
+
+    Visitas e gasto: E (1; 50) < C = D (2; 100) < A = B (10; 1000). Empatados têm a mesma nota:
+    posições 1, 2, 2, 4, 4 de 5 -> percent_rank 0; 0,25; 0,25; 0,75; 0,75 -> notas 1, 2, 2, 4, 4.
+    """
+    con = duckdb.connect()
+    con.execute("""
+        CREATE SCHEMA analise;
+        CREATE VIEW analise.referencia AS SELECT DATE '2026-11-30' AS data_referencia;
+        CREATE TABLE analise.clientes_perfil AS
+        SELECT * FROM (VALUES
+            ('A', 10, 1000, 100, DATE '2025-01-01'),  -- 3,3x o ritmo -> R2
+            ('B', 10, 1000, 10, DATE '2025-01-01'),   -- dentro do ritmo -> R5
+            ('C', 2, 100, 50, DATE '2025-01-01'),     -- 1,7x -> R3
+            ('D', 2, 100, 90, DATE '2025-01-01'),     -- 3x -> R2
+            ('E', 1, 50, 20, DATE '2026-11-10')       -- primeira visita há 20 dias
+        ) AS t(nome, qtd_visitas, gasto_total, dias_desde_ultima_visita, primeira_visita),
+        (SELECT 30 AS intervalo_habitual);
+    """)
+    con.execute((PASTA_SQL / "12_metricas_rfm.sql").read_text(encoding="utf-8"))
+    rfm = con.execute(
+        "SELECT nome, codigo_rfm, segmento, prioridade FROM analise.clientes_rfm ORDER BY nome"
+    ).fetchall()
+    assert rfm == [
+        ("A", "244", "Não pode perder", 1),
+        ("B", "544", "Campeões", 4),
+        ("C", "322", "Ocasionais", 7),
+        ("D", "222", "Esfriando", 2),
+        ("E", "511", "Novos", 6),
+    ]
+
+
+def test_sumidos_do_rfm_sao_os_em_risco_e_inativos(con):
+    """Os segmentos de quem está sumindo são exatamente o status 'Em risco' ou 'Inativo'."""
+    divergentes = valor(
+        con,
+        """
+        SELECT count(*) FROM analise.clientes_rfm
+        WHERE (segmento IN ('Não pode perder', 'Esfriando', 'Perdidos'))
+            <> (status IN ('Em risco', 'Inativo'))
+        """,
+    )
+    assert divergentes == 0
+    assert valor(con, "SELECT count(*) FROM analise.clientes_rfm WHERE segmento IS NULL") == 0
 
 
 def test_gasto_do_cliente_inclui_pecas_e_mao_de_obra(cenario):

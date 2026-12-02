@@ -79,6 +79,10 @@ Os arquivos SQL rodam em ordem numérica:
   O ajuste só vale quando o efeito se repete nos dois anos de histórico, pelo menor dos dois; em
   óleo e filtros, só aumenta a compra. Premissas em `analise.premissas_compra` e
   `analise.categorias_so_aumentam`.
+- `12_metricas_rfm.sql`: **segmentação RFM** (Recência, Frequência e valor Monetário), com nota
+  de 1 a 5 em cada letra. A recência compara o tempo sem vir com o ritmo de cada cliente; o
+  segmento (não pode perder, esfriando, campeões...) traz a ação sugerida, em
+  `analise.segmentos_rfm`.
 
 As métricas usam como "hoje" a última data com movimento nos dados, não o relógio do
 computador, então os números não mudam conforme o dia em que o dashboard é aberto.
@@ -103,7 +107,7 @@ explicando cada gráfico. `app/Home.py` monta o menu (`st.navigation`) e as pág
 | Estoque | Dinheiro parado, itens em falta, o que comprar, mapa do estoque (treemap), curva ABC com a compra sugerida e estoque x motos atendidas |
 | Vendas e margem | Faturamento e sua origem, cascata do resultado, margem, giro × margem por item, sazonalidade, descontos sem critério, custo das formas de pagamento e chuva x pneus |
 | Oficina | Volume de OS, dia da semana mais cheio, orçamentos recusados, produção e prazo por mecânico, serviços e venda casada |
-| Clientes | Troca de óleo prevista para a semana, perfil descoberto pela frequência, visitas × gasto, intervalo entre visitas e quem sumiu |
+| Clientes | Troca de óleo prevista para a semana, perfil descoberto pela frequência, visitas × gasto, intervalo entre visitas, segmentos RFM e a lista de quem sumiu, por prioridade |
 | Dados brutos | Os CSVs exatamente como saíram do ERP, o antes × depois de cada correção e o download dos arquivos |
 
 Tipos de gráfico: barras (horizontais, agrupadas, empilhadas e 100%), linhas, rosca (pizza),

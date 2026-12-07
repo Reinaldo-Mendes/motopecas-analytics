@@ -365,6 +365,9 @@ else:
         formatar_moeda_curta(valiosos.gasto_12m.sum()),
         border=True,
     )
+    # a ação é a mesma para todo o segmento: fica acima da tabela, e não repetida em cada linha
+    acoes = lista.drop_duplicates("segmento")[["segmento", "acao"]]
+    st.markdown("\n".join(f"- **{s}:** {a}" for s, a in acoes.itertuples(index=False)))
     st.dataframe(
         lista.assign(
             Cliente=lista.nome,
@@ -373,12 +376,9 @@ else:
             RFM=lista.codigo_rfm,
             Moto=lista.moto_principal.fillna("—"),
             **{
-                "Sem vir há": [
-                    f"{d} dias ({formatar_numero(a, 1)}x o ritmo)"
-                    for d, a in zip(lista.dias_desde_ultima_visita, lista.atraso, strict=True)
-                ],
+                "Dias sem vir": lista.dias_desde_ultima_visita,
+                "Atraso": [f"{formatar_numero(a, 1)}×" for a in lista.atraso],
                 "Gasto 12 meses": lista.gasto_12m.map(formatar_moeda),
-                "O que fazer": lista.acao,
                 "Última visita": lista.ultima_visita.map(formatar_data),
             },
         )[
@@ -386,15 +386,27 @@ else:
                 "Cliente",
                 "Telefone",
                 "Segmento",
-                "Sem vir há",
+                "Dias sem vir",
+                "Atraso",
                 "Gasto 12 meses",
-                "O que fazer",
                 "RFM",
                 "Última visita",
                 "Moto",
             ]
         ],
         hide_index=True,
+        # larguras fixas: telefone e segmento aparecem inteiros, também no celular
+        column_config={
+            "Cliente": st.column_config.TextColumn(width=170),
+            "Telefone": st.column_config.TextColumn(width=130),
+            "Segmento": st.column_config.TextColumn(width=130),
+            "Dias sem vir": st.column_config.NumberColumn(width=90),
+            "Atraso": st.column_config.TextColumn(
+                width=65,
+                help="Quantas vezes o intervalo habitual do cliente: 2× = já devia ter vindo "
+                "duas vezes.",
+            ),
+        },
     )
     if banco_enviado() is None:
         st.caption("Nomes e telefones fictícios.")

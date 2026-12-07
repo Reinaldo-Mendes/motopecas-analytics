@@ -5,7 +5,7 @@ import plotly.graph_objects as go
 import streamlit as st
 
 from componentes import cabecalho, escolher_grafico, secao
-from dados import banco_enviado, consultar
+from dados import banco_enviado, consultar, referencia
 from formatacao import (
     formatar_data,
     formatar_moeda,
@@ -15,6 +15,7 @@ from formatacao import (
     formatar_telefone,
 )
 from graficos import (
+    NEUTRO,
     SERIES,
     STATUS,
     aplicar_layout,
@@ -286,13 +287,17 @@ if visao == "Segmentos":
             f"{formatar_numero(n)} · {formatar_moeda_curta(g)}"
             for n, g in zip(por_segmento.clientes, por_segmento.gasto, strict=True)
         ],
-        cores=[SERIES[1] if s in SUMINDO else SERIES[0] for s in por_segmento.index],
+        # laranja = sumindo; cinza = perdidos (não vêm há mais de 1 ano); azul = o resto
+        cores=[
+            SERIES[1] if s in SUMINDO else NEUTRO if s == "Perdidos" else SERIES[0]
+            for s in por_segmento.index
+        ],
     )
     fig.update_layout(margin={"r": 130})  # o texto "415 · R$ 168,9 mil" é mais longo
     legenda_rfm = (
         "Na ponta da barra: clientes · gasto nos últimos 12 meses. Em laranja, os "
         f"{formatar_numero(len(sumidos))} clientes sumindo ({', '.join(SUMINDO)}). "
-        "Perdidos = não vêm há mais de 1 ano."
+        "Em cinza, os Perdidos: não vêm há mais de 1 ano."
     )
 else:
     grade = (
@@ -343,7 +348,6 @@ secao(
     "perdidos; dentro de cada grupo, de quem mais gastava para quem menos.",
 )
 lista = sumidos.sort_values(["prioridade", "gasto_12m"], ascending=[True, False])
-
 if lista.empty:
     st.success("Nenhum cliente sumido neste perfil.")
 else:
@@ -395,19 +399,26 @@ else:
         st.caption("Nomes e telefones fictícios.")
 
 # ---- Melhores clientes ----
-secao("Quem mais comprou nos últimos 12 meses")
+ref = referencia()
+meses_historico = round((ref.data_referencia - ref.data_inicial).days / 30.44)
+visitas = f"Visitas ({meses_historico} meses)"
+secao(
+    "Quem mais comprou nos últimos 12 meses",
+    f"Ordem pelo gasto em 12 meses. As visitas e o intervalo entre elas contam os "
+    f"{meses_historico} meses de histórico; frota conta uma visita por dia, não por moto.",
+)
 top = filtrados.sort_values("gasto_12m", ascending=False).head(10)
 st.dataframe(
     top.assign(
         Cliente=top.nome,
         Perfil=top.perfil,
-        Visitas=top.qtd_visitas,
         **{
+            visitas: top.qtd_visitas,
             "Gasto 12 meses": top.gasto_12m.map(formatar_moeda),
             "Vem a cada": top.intervalo_medio_dias.map(
                 lambda d: "—" if pd.isna(d) else f"{formatar_numero(d)} dias"
             ),
         },
-    )[["Cliente", "Gasto 12 meses", "Perfil", "Visitas", "Vem a cada"]],
+    )[["Cliente", "Gasto 12 meses", "Perfil", visitas, "Vem a cada"]],
     hide_index=True,
 )

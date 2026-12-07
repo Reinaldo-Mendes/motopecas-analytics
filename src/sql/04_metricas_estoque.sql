@@ -35,7 +35,6 @@ base AS (
         r.data_referencia
             - coalesce(s.ultima_saida, greatest(p.data_cadastro, r.data_inicial), r.data_inicial)
             AS dias_sem_venda,
-
         coalesce(s.qtd_90d, 0) AS qtd_vendida_90d,
         coalesce(s.receita_12m, 0) AS receita_12m,
         coalesce(s.margem_12m, 0) AS margem_12m

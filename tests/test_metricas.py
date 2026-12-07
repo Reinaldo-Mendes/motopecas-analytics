@@ -294,7 +294,6 @@ def test_sumindo_e_um_conceito_so(con):
     )
     assert divergentes == 0
     assert valor(con, "SELECT count(*) FROM analise.clientes_rfm WHERE sumindo") > 0
-
     assert valor(con, "SELECT count(*) FROM analise.clientes_rfm WHERE segmento IS NULL") == 0
 
 

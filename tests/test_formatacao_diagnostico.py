@@ -135,5 +135,4 @@ def test_resumo_sem_dois_anos_nao_compara():
         "**Clientes:** 20 compraram no período, 10 deles ativos. Os 4 melhores (20% de quem "
         "comprou) fazem 50% do gasto dos clientes identificados."
     )
-
     assert len(textos) == 3  # sem achados, sem a linha "Onde agir primeiro"

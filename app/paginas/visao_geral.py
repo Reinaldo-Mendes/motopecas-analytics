@@ -148,7 +148,6 @@ grade_de_cartoes(contexto)
 
 # ---- Faturamento mensal ----
 secao("Faturamento mensal", "Mês incompleto: barra apagada; nas linhas, fica de fora.")
-
 fat = consultar("SELECT * FROM analise.faturamento_mensal ORDER BY mes")
 rotulos = [formatar_mes(m) for m in fat.mes]
 fig = grafico_faturamento(fat, "grafico_faturamento_visao_geral")

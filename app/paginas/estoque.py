@@ -169,6 +169,8 @@ else:
             },
         )[["Item", "Valor parado", "Dias sem vender", "Estoque", "Última venda"]],
         hide_index=True,
+        # largura fixa: "sem venda no período" cabe inteiro
+        column_config={"Dias sem vender": st.column_config.TextColumn(width=160)},
     )
     st.caption(
         f"Sem venda no período = não vendeu nenhuma vez desde {formatar_data(ref.data_inicial)}, "

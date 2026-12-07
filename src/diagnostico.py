@@ -479,9 +479,9 @@ def principais_achados(con: duckdb.DuckDBPyConnection) -> list[Achado]:
     if pagamento["custo_credito"]:  # sem a forma de pagamento, não dá para estimar a taxa
         achados.append(
             Achado(
-                "Taxa do cartão",
+                "Taxa do cartão de crédito",
                 formatar_moeda_curta(pagamento["custo_credito"]),
-                "por ano em taxa do cartão de crédito (estimativa de "
+                "por ano só no crédito (estimativa de "
                 f"{formatar_pct(pagamento['taxa_credito'])} sobre "
                 f"{formatar_pct(pagamento['participacao_credito'], 0)} do faturamento). Dar o "
                 "desconto só no PIX troca um custo pelo outro.",
@@ -638,7 +638,6 @@ def textos_resumo(geral: dict, achados: list[Achado], qtd_achados: int = 3) -> l
             f"comprou) fazem {formatar_pct(geral['pct_gasto_campeoes'] or 0, 0)} do gasto dos "
             f"clientes identificados.{sumindo}"
         )
-
     prioridades = [a for a in achados if a.tipo != "info"][:qtd_achados]
     if prioridades:
         itens = [f"{a.tema.lower()} ({junto(a.valor)})" for a in prioridades]

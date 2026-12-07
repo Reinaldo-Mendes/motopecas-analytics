@@ -626,7 +626,6 @@ def aplicar_de_para(
             dados["tipo_pessoa"] = dados.cpf_cnpj.map(tipo_pelo_documento)
         if aba.tabela == "clientes":  # enviado sem nome (LGPD): as listas mostram "Cliente 7"
             dados["nome"] = dados.nome.fillna("Cliente " + dados.id_cliente.fillna("?"))
-
         for traducao in TRADUCOES:
             if traducao.tabela != aba.tabela or not ligacao.get(traducao.coluna):
                 continue

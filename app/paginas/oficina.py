@@ -80,7 +80,6 @@ if len(mensal) > 1 and mensal.qtd_os.iloc[0]:
         "O eixo não começa em zero, então a oscilação parece maior do que é."
     )
 
-
 # ---- Dia da semana (sempre 12 meses) ----
 secao(
     "Que dia a oficina enche",

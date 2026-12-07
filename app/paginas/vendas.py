@@ -166,7 +166,7 @@ etapas = [
     ("Faturamento", resultado.faturamento, True),
     ("Custo das peças", -resultado.custo_pecas, False),
     ("Lucro bruto", resultado.lucro_bruto, True),
-    ("Taxas (estimadas)", -resultado.taxas, False),
+    ("Taxas de cartão e boleto", -resultado.taxas, False),
     ("Sobra", resultado.sobra, True),
 ]
 mostrar(
@@ -181,8 +181,11 @@ mostrar(
 )
 st.caption(
     f"De cada 100 reais faturados, sobram {resultado.sobra / resultado.faturamento * 100:.0f} "
-    "para pagar as despesas fixas."
+    "para pagar as despesas fixas. As taxas são estimadas e somam crédito, débito e boleto; "
+    "o detalhe de cada forma, incluindo a taxa do crédito citada na Visão geral, está em "
+    "“Quanto custa receber”, mais abaixo."
 )
+
 
 secao("Margem das peças por mês")
 completos = fat[fat.mes_completo]
@@ -214,7 +217,6 @@ if len(completos) > 1:
         f"O eixo vai só de {formatar_numero(margens.min() - 2)}% a "
         f"{formatar_numero(margens.max() + 2)}%, então a oscilação parece maior do que é."
     )
-
 
 # ---- Margem por categoria ----
 secao("Margem por categoria")

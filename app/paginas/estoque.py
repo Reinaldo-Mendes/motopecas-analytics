@@ -1,10 +1,11 @@
 """Estoque: dinheiro parado, itens em falta, o que repor e a curva ABC."""
 
+import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
 
 from componentes import cabecalho, escolher_grafico, secao
-from dados import calcular, consultar
+from dados import calcular, consultar, referencia
 from diagnostico import tem_oficina
 from formatacao import (
     formatar_data,
@@ -78,11 +79,17 @@ secao(
 )
 CORES_SITUACAO = {"Ok": SERIES[0], "Sem giro": SERIES[1], "Repor": SERIES[2]}
 FUNDO_GRUPO = "#5f6672"  # cinza das molduras; o texto branco precisa ser legível
+PEQUENA = 0.07  # categoria com menos de 7% do valor vai para "Outras": o bloco ficaria ilegível
 com_valor = estoque[estoque.valor_estoque > 0]
 com_valor = com_valor.assign(valor=com_valor.valor_estoque.astype(float))
+fatia = com_valor.groupby("categoria").valor.sum() / com_valor.valor.sum()
+pequenas = fatia[fatia < PEQUENA].index
+grupo_mapa = com_valor.categoria.where(~com_valor.categoria.isin(pequenas), "Outras")
+if len(pequenas) < 2:  # "Outras" com uma categoria só não ajuda: mantém o nome dela
+    grupo_mapa = com_valor.categoria
 # O treemap recebe uma linha por bloco: raiz -> categoria -> situação -> item
 blocos = [("loja", "Estoque", "", com_valor.valor.sum(), FUNDO_GRUPO)]
-for cat, grupo in com_valor.groupby("categoria"):
+for cat, grupo in com_valor.groupby(grupo_mapa):
     blocos.append((cat, cat, "loja", grupo.valor.sum(), FUNDO_GRUPO))
     for sit, itens_sit in grupo.groupby("situacao"):
         chave, cor = f"{cat}/{sit}", CORES_SITUACAO[sit]
@@ -102,7 +109,11 @@ mostrar(
     .rename_axis("Categoria")
     .reset_index(),
 )
-st.caption("Azul = ok; laranja = sem giro há 6+ meses; verde-água = abaixo do mínimo (repor).")
+st.caption(
+    "Azul = ok; laranja = sem giro há 6+ meses; verde-água = abaixo do mínimo (repor). "
+    + (f"Outras = {', '.join(sorted(pequenas))}. " if len(pequenas) >= 2 else "")
+    + "Bloco pequeno demais fica sem texto: toque nele ou veja a tabela."
+)
 
 # ---- Dinheiro parado por categoria ----
 secao("Onde está o dinheiro parado")
@@ -114,30 +125,14 @@ por_categoria = (
 if por_categoria.empty:
     st.info("Nenhum item sem giro nesta categoria.")
 else:
-    if escolher_grafico(["Barras", "Treemap"], "grafico_parado") == "Treemap":
-        # raiz -> categoria -> item, só com o que está sem giro. Mostra 2 níveis por vez: com
-        # todos os itens abertos, os blocos ficam pequenos demais para ler no celular.
-        total_parado = float(sem_giro.valor_estoque.sum())
-        blocos = [("parado", "Estoque parado", "", total_parado, FUNDO_GRUPO)]
-        blocos += [
-            (c.categoria, c.categoria, "parado", float(c.valor), SERIES[1])
-            for c in por_categoria.itertuples()
-        ]
-        blocos += [
-            (i.sku, i.descricao, i.categoria, float(i.valor_estoque), SERIES[1])
-            for i in sem_giro.itertuples()
-        ]
-        ids, nomes, pais, valores, cores = (list(c) for c in zip(*blocos, strict=True))
-        textos = [formatar_moeda_curta(v) for v in valores]
-        fig = treemap(ids, nomes, pais, valores, cores, textos, niveis=2)
-        st.caption("Toque numa categoria para ver os itens.")
-    else:
-        fig = barras_horizontais(
-            por_categoria.categoria.tolist(),
-            por_categoria.valor.tolist(),
-            "Valor parado",
-            textos=[formatar_moeda_curta(v) for v in por_categoria.valor],
-        )
+    # laranja = sem giro, a mesma cor do mapa acima
+    fig = barras_horizontais(
+        por_categoria.categoria.tolist(),
+        por_categoria.valor.tolist(),
+        "Valor parado",
+        textos=[formatar_moeda_curta(v) for v in por_categoria.valor],
+        cores=[SERIES[1]] * len(por_categoria),
+    )
     mostrar(
         fig,
         por_categoria.assign(
@@ -149,13 +144,25 @@ else:
 
     st.markdown("**Itens sem giro, do maior valor parado para o menor**")
     lista = sem_giro.sort_values("valor_estoque", ascending=False)
+    ref = referencia()
+    dias_historico = (ref.data_referencia - ref.data_inicial).days
+
+    def texto_dias(dias: int, ultima_venda) -> str:
+        """Nunca vendeu desde o início do histórico: não dá para dizer há quantos dias."""
+        if pd.isna(ultima_venda) and dias >= dias_historico:
+            return "sem venda no período"
+        return formatar_numero(dias)
+
     st.dataframe(
         lista.assign(
             Item=lista.descricao,
             Estoque=lista.estoque_atual,
             **{
                 "Valor parado": lista.valor_estoque.map(formatar_moeda),
-                "Dias sem vender": lista.dias_sem_venda.map(formatar_numero),
+                "Dias sem vender": [
+                    texto_dias(d, u)
+                    for d, u in zip(lista.dias_sem_venda, lista.ultima_saida, strict=True)
+                ],
                 "Última venda": lista.ultima_saida.map(
                     lambda d: formatar_data(d) or "nunca vendeu"
                 ),
@@ -163,7 +170,11 @@ else:
         )[["Item", "Valor parado", "Dias sem vender", "Estoque", "Última venda"]],
         hide_index=True,
     )
-    st.caption("Sugestão: promoção, kit com itens que giram ou devolução ao fornecedor.")
+    st.caption(
+        f"Sem venda no período = não vendeu nenhuma vez desde {formatar_data(ref.data_inicial)}, "
+        "o início do histórico. Sugestão: promoção, kit com itens que giram ou devolução ao "
+        "fornecedor."
+    )
 
 if calcular("tem_oficina", tem_oficina):  # compara com as motos da oficina: sem OS, não há
     # ---- Estoque x motos atendidas (loja toda) ----

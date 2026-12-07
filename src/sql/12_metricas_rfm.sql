@@ -9,18 +9,24 @@
 --   2 = até 4x -> Em risco;  1 = mais que 4x -> Inativo.
 -- F (visitas) e M (gasto): posição do cliente entre todos, em 5 faixas iguais (5 = 20% maiores).
 -- Empates recebem a mesma nota (percent_rank, e não ntile, que separaria empatados ao acaso).
+--
+-- CLIENTES SUMINDO (o conceito usado em todas as páginas e no resumo): R 1 ou 2 (passou do dobro
+-- do intervalo habitual) E última visita há até 1 ano. São exatamente os segmentos
+-- 'Não pode perder', 'Esfriando' e 'Quase perdidos'. Quem não vem há mais de 1 ano vira
+-- 'Perdidos' e fica fora da conta: a chance de voltar é pequena.
 
 -- Segmentos: um por linha, com a ordem de prioridade e a ação sugerida (fácil de mudar aqui).
 CREATE OR REPLACE VIEW analise.segmentos_rfm AS
 SELECT * FROM (VALUES
-    (1, 'Não pode perder', 'Ligar hoje: gastava muito e parou de vir'),
-    (2, 'Esfriando', 'Mandar mensagem com um motivo para voltar'),
-    (3, 'Perdidos', 'Campanha de reativação, se o custo for baixo'),
-    (4, 'Campeões', 'Atender bem e não dar desconto à toa'),
-    (5, 'Fiéis', 'Oferecer revisão completa ou um item a mais'),
-    (6, 'Novos', 'Garantir a segunda visita'),
-    (7, 'Ocasionais', 'Lembrar da loja na época de troca')
-) AS t(prioridade, segmento, acao);
+    (1, 'Não pode perder', 'Ligar hoje: gastava muito e parou de vir', true),
+    (2, 'Esfriando', 'Mandar mensagem com um motivo para voltar', true),
+    (3, 'Quase perdidos', 'Ligar com uma oferta: já passou muito do ritmo', true),
+    (4, 'Perdidos', 'Campanha de reativação, se o custo for baixo', false),
+    (5, 'Campeões', 'Atender bem e não dar desconto à toa', false),
+    (6, 'Fiéis', 'Oferecer revisão completa ou um item a mais', false),
+    (7, 'Novos', 'Garantir a segunda visita', false),
+    (8, 'Ocasionais', 'Lembrar da loja na época de troca', false)
+) AS t(prioridade, segmento, acao, sumindo);
 
 
 CREATE OR REPLACE VIEW analise.clientes_rfm AS
@@ -52,9 +58,10 @@ segmentos AS (
         *,
         (nota_f + nota_m) / 2 AS nota_fm,  -- quanto o cliente vale para a loja
         CASE
+            WHEN nota_r <= 2 AND dias_desde_ultima_visita > 365 THEN 'Perdidos'
             WHEN nota_r <= 2 AND (nota_f + nota_m) / 2 >= 4 THEN 'Não pode perder'
             WHEN nota_r = 2 THEN 'Esfriando'
-            WHEN nota_r = 1 THEN 'Perdidos'
+            WHEN nota_r = 1 THEN 'Quase perdidos'
             WHEN nota_f >= 4 AND nota_m >= 4 AND nota_r >= 4 THEN 'Campeões'
             WHEN primeira_visita > data_referencia - 90 THEN 'Novos'
             WHEN (nota_f + nota_m) / 2 >= 3 THEN 'Fiéis'
@@ -66,6 +73,7 @@ SELECT
     s.* EXCLUDE (data_referencia),
     s.nota_r || s.nota_f || s.nota_m AS codigo_rfm,  -- ex.: '255' = sumindo, mas valioso
     g.prioridade,
-    g.acao
+    g.acao,
+    g.sumindo  -- true = conta como "cliente sumindo" (ver o topo do arquivo)
 FROM segmentos AS s
 JOIN analise.segmentos_rfm AS g USING (segmento);

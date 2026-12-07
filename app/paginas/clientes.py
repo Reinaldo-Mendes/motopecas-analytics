@@ -46,10 +46,11 @@ ordem_perfis = ["Motoboy", "Uso pessoal", "Frota"]
 
 perfil = st.segmented_control("Perfil", ["Todos", *ordem_perfis], default="Todos") or "Todos"
 filtrados = clientes if perfil == "Todos" else clientes[clientes.perfil == perfil]
+rfm = consultar("SELECT * FROM analise.clientes_rfm")
+rfm = rfm if perfil == "Todos" else rfm[rfm.perfil == perfil]
 
-sumidos = filtrados[
-    filtrados.status.isin(["Em risco", "Inativo"]) & (filtrados.dias_desde_ultima_visita <= 365)
-]
+# "Sumindo" é um conceito só no painel todo (definido em 12_metricas_rfm.sql)
+sumidos = rfm[rfm.sumindo]
 col1, col2 = st.columns(2)
 col1.metric(
     "Clientes ativos",
@@ -60,10 +61,11 @@ col1.metric(
 col2.metric("Gasto médio em 12 meses", formatar_moeda(filtrados.gasto_12m.mean()), border=True)
 col1, col2 = st.columns(2)
 col1.metric(
-    "Sumiram no último ano",
+    "Clientes sumindo",
     formatar_numero(len(sumidos)),
     border=True,
-    help="Status 'em risco' ou 'inativo', com última visita há menos de 1 ano.",
+    help="Passaram do dobro do tempo em que costumavam voltar, com a última visita há menos "
+    "de 1 ano. Quem não vem há mais de 1 ano está em 'Perdidos' e fica fora desta conta.",
 )
 col2.metric(
     "Gasto desses clientes",
@@ -264,10 +266,8 @@ secao(
     "RFM = Recência, Frequência e valor Monetário. Cada cliente ganha uma nota de 1 a 5 em cada "
     "letra, e a combinação define o segmento e o que fazer com ele.",
 )
-rfm = consultar("SELECT * FROM analise.clientes_rfm")
-rfm = rfm if perfil == "Todos" else rfm[rfm.perfil == perfil]
 segmentos = consultar("SELECT * FROM analise.segmentos_rfm ORDER BY prioridade")
-SUMINDO = ["Não pode perder", "Esfriando", "Perdidos"]
+SUMINDO = segmentos.segmento[segmentos.sumindo].tolist()
 por_segmento = (
     rfm.groupby("segmento")
     .agg(clientes=("id_cliente", "size"), gasto=("gasto_12m", "sum"))
@@ -290,8 +290,9 @@ if visao == "Segmentos":
     )
     fig.update_layout(margin={"r": 130})  # o texto "415 · R$ 168,9 mil" é mais longo
     legenda_rfm = (
-        "Na ponta da barra: clientes · gasto nos últimos 12 meses. Em laranja, os segmentos de "
-        "quem está sumindo."
+        "Na ponta da barra: clientes · gasto nos últimos 12 meses. Em laranja, os "
+        f"{formatar_numero(len(sumidos))} clientes sumindo ({', '.join(SUMINDO)}). "
+        "Perdidos = não vêm há mais de 1 ano."
     )
 else:
     grade = (
@@ -326,21 +327,23 @@ with st.expander("Como as notas são calculadas"):
         "1 = mais que isso.\n"
         "- **F (frequência)** e **M (valor monetário)**: visitas e gasto nos 24 meses, com a "
         "posição do cliente entre todos em 5 faixas iguais (5 = os 20% maiores).\n"
-        "- **Segmento**: R 1 ou 2 com F e M altos = *Não pode perder*; R 2 = *Esfriando*; "
-        "R 1 = *Perdidos*; R 4+ com F e M 4+ = *Campeões*; primeira visita há menos de 90 dias "
-        "= *Novos*; média de F e M 3+ = *Fiéis*; o resto = *Ocasionais*.\n"
+        "- **Segmento**: R 1 ou 2 sem vir há mais de 1 ano = *Perdidos*; R 1 ou 2 com F e M "
+        "altos = *Não pode perder*; R 2 = *Esfriando*; R 1 = *Quase perdidos*; R 4+ com F e M "
+        "4+ = *Campeões*; primeira visita há menos de 90 dias = *Novos*; média de F e M 3+ = "
+        "*Fiéis*; o resto = *Ocasionais*.\n"
+        "- **Clientes sumindo** = *Não pode perder* + *Esfriando* + *Quase perdidos*: é o "
+        "mesmo número que aparece na Visão geral e no topo desta página.\n"
         "- O **código RFM** junta as três notas: 255 = sumindo, mas vinha muito e gastava bem."
     )
 
 # ---- Lista de retorno ----
 secao(
-    "Para ligar: clientes que começaram a sumir",
-    "Pararam de vir no último ano. Primeiro os que a loja não pode perder, depois os que estão "
-    "esfriando; dentro de cada grupo, de quem mais gastava para quem menos.",
+    "Para ligar: os clientes sumindo",
+    "Primeiro os que a loja não pode perder, depois os que estão esfriando e os quase "
+    "perdidos; dentro de cada grupo, de quem mais gastava para quem menos.",
 )
-lista = rfm[rfm.segmento.isin(SUMINDO) & (rfm.dias_desde_ultima_visita <= 365)].sort_values(
-    ["prioridade", "gasto_12m"], ascending=[True, False]
-)
+lista = sumidos.sort_values(["prioridade", "gasto_12m"], ascending=[True, False])
+
 if lista.empty:
     st.success("Nenhum cliente sumido neste perfil.")
 else:

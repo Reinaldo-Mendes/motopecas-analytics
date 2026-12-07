@@ -3,7 +3,7 @@
 import pandas as pd
 import streamlit as st
 
-from componentes import cabecalho, escolher_grafico, grafico_faturamento, secao
+from componentes import cabecalho, escolher_grafico, secao
 from dados import calcular, consultar
 from diagnostico import resumo_descontos, resumo_recebimentos, tem_oficina
 from formatacao import (
@@ -85,17 +85,41 @@ col2.metric(
     help="Valor médio de cada pedido de balcão.",
 )
 
-# ---- Evolução ----
-secao("Faturamento por mês", "Mês incompleto: barra clara; nas linhas, fica de fora.")
-rotulos = [formatar_mes(m) for m in fat.mes]
-mostrar(
-    grafico_faturamento(fat, "grafico_faturamento_vendas"),
-    fat.assign(
-        Mês=rotulos,
-        Faturamento=fat.faturamento.map(formatar_moeda),
-        **{"Lucro bruto": fat.lucro_bruto.map(formatar_moeda)},
-    )[["Mês", "Faturamento", "Lucro bruto"]],
+# ---- Faturamento por categoria (a evolução mês a mês está na Visão geral) ----
+secao(
+    "Faturamento por categoria",
+    "Peças (balcão + oficina) no período escolhido. A mão de obra não tem categoria e fica de "
+    "fora.",
 )
+por_categoria = itens.groupby("categoria").receita.sum().astype(float)
+por_categoria = por_categoria.sort_values(ascending=False)
+participacao = por_categoria / por_categoria.sum()
+fig = barras_horizontais(
+    por_categoria.index.tolist(),
+    por_categoria.tolist(),
+    "Faturamento",
+    textos=[
+        f"{formatar_moeda_curta(v)} ({formatar_pct(p, 0)})"
+        for v, p in zip(por_categoria, participacao, strict=True)
+    ],
+)
+fig.update_layout(margin={"r": 130})  # rótulo com valor e % é mais largo que o normal
+mostrar(
+    fig,
+    pd.DataFrame(
+        {
+            "Categoria": por_categoria.index,
+            "Faturamento": por_categoria.map(formatar_moeda).to_numpy(),
+            "% das peças": participacao.map(formatar_pct).to_numpy(),
+        }
+    ),
+)
+top3 = participacao.head(3)
+if len(participacao) > 3:
+    st.caption(
+        f"{', '.join(top3.index[:-1])} e {top3.index[-1]} somam "
+        f"{formatar_pct(top3.sum(), 0)} do faturamento de peças."
+    )
 
 if calcular("tem_oficina", tem_oficina):  # loja sem oficina: tudo vem do balcão
     secao("De onde vem o faturamento", "No período escolhido.")
@@ -180,6 +204,17 @@ mostrar(
         Margem=completos.margem_pecas_pct.map(formatar_pct),
     )[["Mês", "Margem"]],
 )
+if len(completos) > 1:
+    inicio, fim = completos.iloc[0], completos.iloc[-1]
+    pp = (fim.margem_pecas_pct - inicio.margem_pecas_pct) * 100
+    st.caption(
+        f"De {formatar_mes(inicio.mes)} a {formatar_mes(fim.mes)}, a margem foi de "
+        f"{formatar_pct(inicio.margem_pecas_pct)} para {formatar_pct(fim.margem_pecas_pct)} "
+        f"({'+' if pp >= 0 else '-'}{formatar_numero(abs(pp), 1)} p.p., pontos percentuais). "
+        f"O eixo vai só de {formatar_numero(margens.min() - 2)}% a "
+        f"{formatar_numero(margens.max() + 2)}%, então a oscilação parece maior do que é."
+    )
+
 
 # ---- Margem por categoria ----
 secao("Margem por categoria")

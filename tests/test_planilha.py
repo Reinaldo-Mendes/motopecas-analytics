@@ -11,7 +11,16 @@ from openpyxl import load_workbook
 from streamlit.testing.v1 import AppTest
 
 from diagnostico import principais_achados, resumo_geral, textos_resumo
-from planilha import ABAS, como_texto, conferir_banco, gerar_modelo, ler_planilha, montar_banco
+from planilha import (
+    ABAS,
+    aplicar_de_para,
+    como_texto,
+    conferir_banco,
+    gerar_modelo,
+    ler_planilha,
+    montar_banco,
+    sugerir_colunas,
+)
 
 RAIZ = Path(__file__).resolve().parent.parent
 PASTA_APP = RAIZ / "app"
@@ -237,3 +246,17 @@ def test_itens_de_os_sem_ordens(recortes):
     _, problemas = ler_planilha(arquivo)
     assert len(problemas) == 1
     assert "Há **Itens das OS**, mas nenhuma **Ordem de serviço**" in problemas[0]
+
+
+def test_clientes_sem_dados_pessoais(recortes):
+    """LGPD: o cadastro pode ir só com o código; o nome vira 'Cliente' + o código."""
+    pessoais = ["nome", "cpf_cnpj", "telefone", "email"]
+    folhas = {**recortes, "clientes": recortes["clientes"].drop(columns=pessoais)}
+    abas = {a.tabela: a.tabela for a in ABAS}
+    colunas = {a.tabela: sugerir_colunas(a, list(folhas[a.tabela].columns)) for a in ABAS}
+    tabelas, problemas = aplicar_de_para(folhas, abas, colunas)
+    assert problemas == []
+    con = montar_banco(tabelas)
+    assert conferir_banco(con) == []
+    nomes = [n for (n,) in con.execute("SELECT nome FROM analise.clientes_perfil").fetchall()]
+    assert nomes and all(re.fullmatch(r"Cliente \d+", n) for n in nomes)

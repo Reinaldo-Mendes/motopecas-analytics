@@ -70,6 +70,16 @@ mostrar(
     ),
     mensal.assign(Mês=rotulos, OS=mensal.qtd_os)[["Mês", "OS"]],
 )
+if len(mensal) > 1 and mensal.qtd_os.iloc[0]:
+    os_inicio, os_fim = int(mensal.qtd_os.iloc[0]), int(mensal.qtd_os.iloc[-1])
+    v = os_fim / os_inicio - 1
+    sinal = "+" if v >= 0 else "-"
+    st.caption(
+        f"De {rotulos[0]} a {rotulos[-1]}: de {formatar_numero(os_inicio)} para "
+        f"{formatar_numero(os_fim)} OS por mês ({sinal}{formatar_pct(abs(v), 0)}). "
+        "O eixo não começa em zero, então a oscilação parece maior do que é."
+    )
+
 
 # ---- Dia da semana (sempre 12 meses) ----
 secao(

@@ -169,7 +169,8 @@ def test_dias_sem_venda_valor_parado_e_cobertura(cenario):
     p_d = linha(cenario, "SELECT * FROM analise.estoque WHERE sku = 'P-D'")
     p_b = linha(cenario, "SELECT * FROM analise.estoque WHERE sku = 'P-B'")
     assert p_c["dias_sem_venda"] == 200
-    assert p_d["dias_sem_venda"] == 545  # desde o cadastro: 01/01/25 -> 30/06/26
+    # nunca vendeu e foi cadastrado (01/01/25) antes do histórico: conta desde o início dos dados
+    assert p_d["dias_sem_venda"] == 331  # 03/08/25 -> 30/06/26
     assert p_c["valor_estoque"] == 50  # 10 un. x R$ 5
     assert p_d["valor_estoque"] == 60  # 3 un. x R$ 20
     assert p_b["cobertura_dias"] == 257  # 20 un. / (7 un. em 90 dias) = 257,1 dias
@@ -227,7 +228,7 @@ def test_rfm_do_cenario(cenario):
     """percent_rank com 4 clientes = (posição - 1) / 3 -> notas 1, 2, 4 e 5 (6 vira 5).
 
     Visitas 7, 3, 1, 6 -> F 5, 2, 1, 4.  Gasto 275, 300, 700, 150 -> M 2, 4, 5, 1.
-    Cliente 4: 181 dias sem vir / ritmo de 30 = 6x -> R1.
+    Cliente 4: 181 dias sem vir / ritmo de 30 = 6x -> R1, mas veio há menos de 1 ano.
     """
     rfm = {
         r[0]: r[1:]
@@ -238,14 +239,15 @@ def test_rfm_do_cenario(cenario):
     assert rfm[1] == ("552", "Fiéis")  # média de F e M = 3,5
     assert rfm[2] == ("524", "Fiéis")
     assert rfm[3] == ("515", "Novos")  # primeira visita há menos de 90 dias
-    assert rfm[4] == ("141", "Perdidos")
+    assert rfm[4] == ("141", "Quase perdidos")
 
 
 def test_segmentos_rfm():
     """Ritmo de 30 dias para todos, referência em 30/11/26.
 
-    Visitas e gasto: E (1; 50) < C = D (2; 100) < A = B (10; 1000). Empatados têm a mesma nota:
-    posições 1, 2, 2, 4, 4 de 5 -> percent_rank 0; 0,25; 0,25; 0,75; 0,75 -> notas 1, 2, 2, 4, 4.
+    Visitas e gasto: E (1; 50) < C = D (2; 100) < A = B = F (10; 1000). Empatados têm a mesma
+    nota: posições 1, 2, 2, 4, 4, 4 de 6 -> percent_rank 0; 0,2; 0,2; 0,6; 0,6; 0,6 -> notas
+    1, 2, 2, 4, 4, 4.
     """
     con = duckdb.connect()
     con.execute("""
@@ -257,7 +259,8 @@ def test_segmentos_rfm():
             ('B', 10, 1000, 10, DATE '2025-01-01'),   -- dentro do ritmo -> R5
             ('C', 2, 100, 50, DATE '2025-01-01'),     -- 1,7x -> R3
             ('D', 2, 100, 90, DATE '2025-01-01'),     -- 3x -> R2
-            ('E', 1, 50, 20, DATE '2026-11-10')       -- primeira visita há 20 dias
+            ('E', 1, 50, 20, DATE '2026-11-10'),      -- primeira visita há 20 dias
+            ('F', 10, 1000, 400, DATE '2024-01-01')   -- valioso, mas não vem há mais de 1 ano
         ) AS t(nome, qtd_visitas, gasto_total, dias_desde_ultima_visita, primeira_visita),
         (SELECT 30 AS intervalo_habitual);
     """)
@@ -267,24 +270,31 @@ def test_segmentos_rfm():
     ).fetchall()
     assert rfm == [
         ("A", "244", "Não pode perder", 1),
-        ("B", "544", "Campeões", 4),
-        ("C", "322", "Ocasionais", 7),
+        ("B", "544", "Campeões", 5),
+        ("C", "322", "Ocasionais", 8),
         ("D", "222", "Esfriando", 2),
-        ("E", "511", "Novos", 6),
+        ("E", "511", "Novos", 7),
+        ("F", "144", "Perdidos", 4),
     ]
 
 
-def test_sumidos_do_rfm_sao_os_em_risco_e_inativos(con):
-    """Os segmentos de quem está sumindo são exatamente o status 'Em risco' ou 'Inativo'."""
+def test_sumindo_e_um_conceito_so(con):
+    """Sumindo = fora do ritmo ('Em risco' ou 'Inativo') E veio no último ano.
+
+    Quem está fora do ritmo há mais de 1 ano é 'Perdidos', e só ele.
+    """
     divergentes = valor(
         con,
         """
         SELECT count(*) FROM analise.clientes_rfm
-        WHERE (segmento IN ('Não pode perder', 'Esfriando', 'Perdidos'))
-            <> (status IN ('Em risco', 'Inativo'))
+        WHERE sumindo <> (status IN ('Em risco', 'Inativo') AND dias_desde_ultima_visita <= 365)
+           OR (segmento = 'Perdidos')
+              <> (status IN ('Em risco', 'Inativo') AND dias_desde_ultima_visita > 365)
         """,
     )
     assert divergentes == 0
+    assert valor(con, "SELECT count(*) FROM analise.clientes_rfm WHERE sumindo") > 0
+
     assert valor(con, "SELECT count(*) FROM analise.clientes_rfm WHERE segmento IS NULL") == 0
 
 

@@ -1,5 +1,7 @@
 """Seus dados: baixar a planilha modelo, preencher com os dados da loja e ver o painel com eles."""
 
+import hmac
+
 import duckdb
 import pandas as pd
 import streamlit as st
@@ -29,10 +31,38 @@ cabecalho(
     "sistema e confira as colunas.",
 )
 st.info(
-    "Os dados enviados ficam só na memória desta aba do navegador: não são gravados em disco "
-    "nem compartilhados com outros visitantes.",
+    "**Para onde vão os arquivos:** são enviados ao servidor que hospeda este painel "
+    "(Streamlit Community Cloud, um serviço de terceiros) e processados na memória durante a "
+    "sua sessão. Não são gravados em disco nem compartilhados com outros visitantes, e são "
+    "descartados quando a sessão termina.\n\n"
+    "**Envie sem dados pessoais:** as análises só precisam do código do cliente. Apague as "
+    "colunas de nome, telefone, CPF e e-mail antes de enviar; nas listas, cada cliente aparece "
+    "como “Cliente” + o código.",
     icon=":material/lock:",
 )
+
+
+def senha_da_pagina() -> str | None:
+    """Senha em `st.secrets` (Streamlit Cloud > Settings > Secrets). Sem ela, a página é aberta."""
+    try:
+        return st.secrets.get("senha_seus_dados")
+    except Exception:  # sem arquivo secrets.toml (rodando local): o Streamlit lança um erro
+        return None
+
+
+senha = senha_da_pagina()
+if senha and not st.session_state.get("seus_dados_liberado"):
+    st.markdown("O envio de dados é liberado para lojas que já conversaram comigo. Peça a senha.")
+    digitada = st.text_input("Senha de acesso", type="password")
+    if digitada:
+        # compare_digest compara em tempo constante (não revela quantas letras acertou)
+        if hmac.compare_digest(digitada.encode(), str(senha).encode()):
+            st.session_state["seus_dados_liberado"] = True
+            st.rerun()
+        st.error("Senha incorreta.", icon=":material/error:")
+    st.stop()
+
+
 st.warning(
     "**Navegue pelo menu do painel.** Recarregar a página (F5) ou fechar a aba apaga os dados "
     "enviados, e o painel volta à demonstração. Uma aba nova também começa na demonstração. "

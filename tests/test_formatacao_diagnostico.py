@@ -124,11 +124,16 @@ def test_resumo_sem_dois_anos_nao_compara():
         "clientes_total": 20,
         "qtd_campeoes": 4,
         "pct_gasto_campeoes": 0.5,
+        "qtd_sumindo": 0,
         "qtd_nao_pode_perder": 0,
     }
     textos = textos_resumo(geral, [])
     assert textos[0].startswith(
         "**Vendas:** R$\u00a01,0\u00a0mil faturados nos últimos 12 meses. Sobraram"
     )
-    assert textos[2].endswith("fazem 50% do gasto dos cadastrados.")
+    assert textos[2] == (
+        "**Clientes:** 20 compraram no período, 10 deles ativos. Os 4 melhores (20% de quem "
+        "comprou) fazem 50% do gasto dos clientes identificados."
+    )
+
     assert len(textos) == 3  # sem achados, sem a linha "Onde agir primeiro"

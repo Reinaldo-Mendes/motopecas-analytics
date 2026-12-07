@@ -9,10 +9,12 @@
 --   Em falta  = estoque zerado, mas vendeu nos últimos 90 dias (venda perdida);
 --   Repor     = estoque abaixo do mínimo cadastrado, e com saída recente;
 --   Ok        = o resto.
+-- Dias sem venda: desde a última venda; item que nunca vendeu conta desde o cadastro, mas nunca
+-- antes do início do histórico (antes disso não sabemos se vendeu).
 
 CREATE OR REPLACE VIEW analise.estoque AS
 WITH ref AS (
-    SELECT data_referencia FROM analise.referencia
+    SELECT data_referencia, data_inicial FROM analise.referencia
 ),
 saidas AS (
     SELECT
@@ -30,7 +32,10 @@ base AS (
     SELECT
         p.*,
         s.ultima_saida,
-        r.data_referencia - coalesce(s.ultima_saida, p.data_cadastro) AS dias_sem_venda,
+        r.data_referencia
+            - coalesce(s.ultima_saida, greatest(p.data_cadastro, r.data_inicial), r.data_inicial)
+            AS dias_sem_venda,
+
         coalesce(s.qtd_90d, 0) AS qtd_vendida_90d,
         coalesce(s.receita_12m, 0) AS receita_12m,
         coalesce(s.margem_12m, 0) AS margem_12m

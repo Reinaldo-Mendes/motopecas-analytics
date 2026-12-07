@@ -120,11 +120,18 @@ with st.container(border=True):
         f"Troca de óleo: chamar {qtd_oleo} clientes",
         ":material/oil_barrel:",
     )
-    link_pagina(
-        "clientes",
-        f"Ligar para {formatar_numero(clientes['em_risco'])} clientes sumindo",
-        ":material/call:",
-    )
+    if clientes["sumindo"]:
+        com_telefone = clientes["sumindo_com_telefone"]
+        link_pagina(
+            "clientes",
+            f"Ligar para os {formatar_numero(clientes['sumindo'])} clientes sumindo"
+            + (
+                f" ({formatar_numero(com_telefone)} com telefone)"
+                if com_telefone < clientes["sumindo"]
+                else ""
+            ),
+            ":material/call:",
+        )
     link_pagina(
         "estoque",
         f"Comprar {estoque['qtd_em_falta']} itens em falta",
@@ -140,7 +147,8 @@ secao("Contexto")
 grade_de_cartoes(contexto)
 
 # ---- Faturamento mensal ----
-secao("Faturamento mensal", "Mês incompleto: barra clara; nas linhas, fica de fora.")
+secao("Faturamento mensal", "Mês incompleto: barra apagada; nas linhas, fica de fora.")
+
 fat = consultar("SELECT * FROM analise.faturamento_mensal ORDER BY mes")
 rotulos = [formatar_mes(m) for m in fat.mes]
 fig = grafico_faturamento(fat, "grafico_faturamento_visao_geral")

@@ -123,19 +123,20 @@ def resumo_estoque(con: duckdb.DuckDBPyConnection) -> dict:
 
 
 def resumo_clientes(con: duckdb.DuckDBPyConnection) -> dict:
-    """Clientes por perfil e quantos motoboys deixaram de vir no último ano."""
+    """Clientes ativos e os clientes sumindo (o mesmo número em todas as páginas).
+
+    Sumindo = passou do dobro do intervalo habitual e veio no último ano (ver 12_metricas_rfm.sql).
+    """
     return consultar_linha(
         con,
         """
         SELECT
             count(*) FILTER (WHERE status = 'Ativo') AS ativos,
-            count(*) FILTER (WHERE perfil = 'Motoboy' AND status = 'Ativo') AS motoboys_ativos,
-            count(*) FILTER (WHERE perfil = 'Motoboy' AND status IN ('Em risco', 'Inativo')
-                             AND dias_desde_ultima_visita <= 365) AS motoboys_sumidos,
-            sum(gasto_12m) FILTER (WHERE perfil = 'Motoboy' AND status IN ('Em risco', 'Inativo')
-                                   AND dias_desde_ultima_visita <= 365) AS gasto_motoboys_sumidos,
-            count(*) FILTER (WHERE status = 'Em risco') AS em_risco
-        FROM analise.clientes_perfil
+            count(*) FILTER (WHERE sumindo) AS sumindo,
+            coalesce(sum(gasto_12m) FILTER (WHERE sumindo), 0) AS gasto_sumindo,
+            count(*) FILTER (WHERE sumindo AND telefone IS NOT NULL) AS sumindo_com_telefone,
+            count(*) FILTER (WHERE segmento = 'Não pode perder') AS nao_pode_perder
+        FROM analise.clientes_rfm
     """,
     )
 
@@ -441,17 +442,23 @@ def principais_achados(con: duckdb.DuckDBPyConnection) -> list[Achado]:
                 float(falta["receita"]) / 12,  # o que se perde por mês enquanto falta
             )
         )
-    if clientes["motoboys_sumidos"]:
+    if clientes["sumindo"]:
         achados.append(
             Achado(
                 "Clientes sumindo",
-                f"{clientes['motoboys_sumidos']} motoboys",
-                "que vinham todo mês pararam de aparecer. Gastaram "
-                f"{formatar_moeda_curta(clientes['gasto_motoboys_sumidos'])} nos últimos "
-                "12 meses.",
+                f"{formatar_numero(clientes['sumindo'])} clientes",
+                "passaram do dobro do tempo em que costumavam voltar, mas vieram no último ano: "
+                "ainda dá para chamar de volta. Gastaram "
+                f"{formatar_moeda_curta(clientes['gasto_sumindo'])} nos últimos 12 meses"
+                + (
+                    f", e {formatar_numero(clientes['nao_pode_perder'])} deles estavam entre os "
+                    "que mais gastavam."
+                    if clientes["nao_pode_perder"]
+                    else "."
+                ),
                 "alerta",
                 "clientes",
-                float(clientes["gasto_motoboys_sumidos"]),
+                float(clientes["gasto_sumindo"]),
             )
         )
     if desconto["valor_desconto"] and desconto["ticket_com_desconto"] is not None:
@@ -571,12 +578,12 @@ def resumo_geral(con: duckdb.DuckDBPyConnection) -> dict:
         """
         SELECT
             count(*) FILTER (WHERE status = 'Ativo') AS clientes_ativos,
-            count(*) AS clientes_total,
+            count(*) AS clientes_total,  -- com compra no histórico (o cadastro tem outros)
             count(*) FILTER (WHERE segmento = 'Campeões') AS qtd_campeoes,
             sum(gasto_12m) FILTER (WHERE segmento = 'Campeões') / sum(gasto_12m)
                 AS pct_gasto_campeoes,
-            count(*) FILTER (WHERE segmento = 'Não pode perder'
-                             AND dias_desde_ultima_visita <= 365) AS qtd_nao_pode_perder
+            count(*) FILTER (WHERE sumindo) AS qtd_sumindo,
+            count(*) FILTER (WHERE segmento = 'Não pode perder') AS qtd_nao_pode_perder
         FROM analise.clientes_rfm
     """,
     )
@@ -615,18 +622,23 @@ def textos_resumo(geral: dict, achados: list[Achado], qtd_achados: int = 3) -> l
             f"{formatar_pct(geral['pct_mao_de_obra'] or 0, 0)} de mão de obra."
         )
     if geral["clientes_total"]:  # dados enviados podem ter vendas sem cliente identificado
-        textos.append(
-            f"**Clientes:** {formatar_numero(geral['clientes_ativos'])} ativos. Os "
-            f"{formatar_numero(geral['qtd_campeoes'])} melhores "
-            f"({formatar_pct(geral['qtd_campeoes'] / geral['clientes_total'], 0)} dos clientes) "
-            f"fazem {formatar_pct(geral['pct_gasto_campeoes'] or 0, 0)} do gasto dos cadastrados"
-            + (
-                f", e {formatar_numero(geral['qtd_nao_pode_perder'])} clientes que gastavam bem "
-                "pararam de vir."
+        sumindo = ""
+        if geral["qtd_sumindo"]:
+            sumindo = f" {formatar_numero(geral['qtd_sumindo'])} estão sumindo" + (
+                f" ({formatar_numero(geral['qtd_nao_pode_perder'])} deles gastavam bem)."
                 if geral["qtd_nao_pode_perder"]
                 else "."
             )
+        # a porcentagem é sobre quem comprou, não sobre o cadastro (que tem quem nunca comprou)
+        textos.append(
+            f"**Clientes:** {formatar_numero(geral['clientes_total'])} compraram no período, "
+            f"{formatar_numero(geral['clientes_ativos'])} deles ativos. Os "
+            f"{formatar_numero(geral['qtd_campeoes'])} melhores "
+            f"({formatar_pct(geral['qtd_campeoes'] / geral['clientes_total'], 0)} de quem "
+            f"comprou) fazem {formatar_pct(geral['pct_gasto_campeoes'] or 0, 0)} do gasto dos "
+            f"clientes identificados.{sumindo}"
         )
+
     prioridades = [a for a in achados if a.tipo != "info"][:qtd_achados]
     if prioridades:
         itens = [f"{a.tema.lower()} ({junto(a.valor)})" for a in prioridades]

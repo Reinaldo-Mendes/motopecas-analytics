@@ -65,11 +65,9 @@ def tipos_de_grafico(app) -> list[str]:
     ("pagina", "chave", "opcao", "tipo_antes", "tipo_depois"),
     [
         ("visao_geral", "grafico_faturamento_visao_geral", "Linhas", "bar", "scatter"),
-        ("vendas", "grafico_faturamento_vendas", "Linhas", "bar", "scatter"),
         ("vendas", "grafico_origem", "Barras", "pie", "bar"),
         ("vendas", "grafico_pagamento", "Pizza", "bar", "pie"),
         ("vendas", "grafico_sazonalidade", "Linhas", "heatmap", "scatter"),
-        ("estoque", "grafico_parado", "Treemap", "bar", "treemap"),
         ("clientes", "grafico_rfm", "Grade R × F", "bar", "heatmap"),
     ],
 )

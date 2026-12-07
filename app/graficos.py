@@ -353,7 +353,9 @@ def treemap(
         textfont={"color": "#ffffff"},
         outsidetextfont={"color": "#ffffff"},
     )
-    return aplicar_layout(fig, altura=460, legenda=False)
+    fig = aplicar_layout(fig, altura=460, legenda=False)
+    # bloco em que o texto ficaria menor que 10px fica sem texto (o toque ainda mostra o item)
+    return fig.update_layout(uniformtext={"minsize": 10, "mode": "hide"})
 
 
 def cascata(etapas: list[tuple[str, float, bool]], textos: list[str]) -> go.Figure:

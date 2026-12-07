@@ -183,7 +183,8 @@ ABAS = (
                 sinonimos=("codigo", "cod", "id", *CODIGO_CLIENTE),
             ),
             Coluna(
-                "nome", "Nome", "Maria da Silva",
+                "nome", "Nome (pode deixar de fora: vira 'Cliente' + o código)", "Maria da Silva",
+                obrigatoria=False,
                 sinonimos=("nome cliente", "razao social", "cliente", "nome razao social"),
             ),
             Coluna(
@@ -623,6 +624,9 @@ def aplicar_de_para(
                 dados[col.nome] = dados[col.nome].fillna(col.padrao)
         if aba.tabela == "clientes" and not ligacao.get("tipo_pessoa"):
             dados["tipo_pessoa"] = dados.cpf_cnpj.map(tipo_pelo_documento)
+        if aba.tabela == "clientes":  # enviado sem nome (LGPD): as listas mostram "Cliente 7"
+            dados["nome"] = dados.nome.fillna("Cliente " + dados.id_cliente.fillna("?"))
+
         for traducao in TRADUCOES:
             if traducao.tabela != aba.tabela or not ligacao.get(traducao.coluna):
                 continue

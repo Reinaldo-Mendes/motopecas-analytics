@@ -8,6 +8,7 @@ from componentes import cabecalho, escolher_grafico, secao
 from dados import banco_enviado, consultar, referencia
 from formatacao import (
     formatar_data,
+    formatar_mes,
     formatar_moeda,
     formatar_moeda_curta,
     formatar_numero,
@@ -413,12 +414,18 @@ st.dataframe(
         Cliente=top.nome,
         Perfil=top.perfil,
         **{
+            "Cliente desde": top.cliente_desde,
             visitas: top.qtd_visitas,
             "Gasto 12 meses": top.gasto_12m.map(formatar_moeda),
             "Vem a cada": top.intervalo_medio_dias.map(
                 lambda d: "—" if pd.isna(d) else f"{formatar_numero(d)} dias"
             ),
         },
-    )[["Cliente", "Gasto 12 meses", "Perfil", visitas, "Vem a cada"]],
+    )[["Cliente", "Gasto 12 meses", "Perfil", "Cliente desde", visitas, "Vem a cada"]],
     hide_index=True,
+)
+st.caption(
+    "Cliente desde = mês da primeira compra no balcão ou da primeira OS concluída; "
+    f"“{formatar_mes(ref.data_inicial)} ou antes” quando ela cai no primeiro mês do "
+    "histórico, porque o cliente pode ser mais antigo que os dados."
 )

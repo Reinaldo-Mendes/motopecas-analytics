@@ -224,6 +224,109 @@ def test_perfil_e_status_dos_clientes(cenario):
     assert clientes[4] == ("Motoboy", "Inativo", 6, 30)  # 181 dias sem vir > 4 x 30
 
 
+@pytest.fixture(scope="module")
+def cenario_cliente_desde(tmp_path_factory):
+    """O cenário de cima + 3 clientes com balcão e OS em datas diferentes (banco separado).
+
+    5 Carla   OS concluída em 15/01/26, balcão em 10/03/26 -> a OS vem primeiro
+    6 Bruno   balcão em 05/02/26, OS concluída em 20/04/26 -> o balcão vem primeiro
+    7 Davi    OS CANCELADA em 10/09/25, balcão em 10/05/26 -> a cancelada não conta
+    """
+    pasta = tmp_path_factory.mktemp("cliente_desde")
+    montar_csvs(pasta)
+
+    def acrescentar(nome: str, linhas: list[dict]) -> None:
+        df = pd.read_csv(pasta / f"{nome}.csv", sep=";", dtype=str)
+        pd.concat([df, pd.DataFrame(linhas)]).to_csv(pasta / f"{nome}.csv", sep=";", index=False)
+
+    acrescentar(
+        "clientes",
+        [
+            {
+                "id_cliente": i,
+                "nome": n,
+                "cpf_cnpj": doc,
+                "tipo_pessoa": "PF",
+                "telefone": f"3595555555{i}",
+                "uf": "MG",
+                "data_cadastro": "01/01/2025",
+            }
+            for i, n, doc in [
+                (5, "Carla Desde", "555.555.555-55"),
+                (6, "Bruno Desde", "666.666.666-66"),
+                (7, "Davi Desde", "777.777.777-77"),
+            ]
+        ],
+    )
+    acrescentar(
+        "vendas",
+        [
+            {
+                "numero_pedido": p,
+                "data": data_br(d),
+                "id_cliente": c,
+                "sku": "P-B",
+                "quantidade": 1,
+                "preco_unitario": "100,00",
+                "desconto_pct": "0,00",
+                "forma_pagamento": "PIX",
+            }
+            for p, c, d in [
+                (5, 5, date(2026, 3, 10)),
+                (6, 6, date(2026, 2, 5)),
+                (7, 7, date(2026, 5, 10)),
+            ]
+        ],
+    )
+    acrescentar(
+        "ordens_servico",
+        [
+            {
+                "numero_os": n,
+                "id_cliente": c,
+                "data_abertura": data_br(d),
+                "data_conclusao": data_br(d),
+                "status": s,
+                "valor_mao_obra": "25,00",
+                "placa": f"PLACA{c}",
+                "moto": "Honda CG 160",
+                "servico": "Troca de óleo",
+                "mecanico": "Marcos",
+                "forma_pagamento": "PIX",
+            }
+            for n, c, d, s in [
+                (101, 5, date(2026, 1, 15), "Concluída"),
+                (102, 6, date(2026, 4, 20), "Concluída"),
+                (103, 7, date(2025, 9, 10), "Cancelada"),
+            ]
+        ],
+    )
+    conexao = duckdb.connect(construir_banco(pasta, pasta / "desde.duckdb"), read_only=True)
+    yield conexao
+    conexao.close()
+
+
+def test_cliente_desde(cenario_cliente_desde):
+    """Mês da primeira visita (balcão ou OS concluída); no 1º mês do histórico, 'ou antes'.
+
+    O histórico começa em 03/08/25 (a primeira OS de Pedro).
+    """
+    desde = dict(
+        cenario_cliente_desde.execute(
+            "SELECT id_cliente, cliente_desde FROM analise.clientes_perfil"
+        ).fetchall()
+    )
+    assert desde == {
+        1: "jan/2026",  # João: só OS, a primeira em 01/01/26
+        2: "dez/2025",  # Ana: só balcão (a OS cancelada não conta), o primeiro em 12/12/25
+        3: "jun/2026",  # Transportes: uma compra no balcão
+        4: "ago/2025 ou antes",  # Pedro: a primeira OS é o primeiro dia do histórico
+        5: "jan/2026",  # Carla: OS 15/01/26 antes do balcão 10/03/26
+        6: "fev/2026",  # Bruno: balcão 05/02/26 antes da OS 20/04/26
+        7: "mai/2026",  # Davi: a OS cancelada de set/25 é ignorada
+    }
+
+
 def test_rfm_do_cenario(cenario):
     """percent_rank com 4 clientes = (posição - 1) / 3 -> notas 1, 2, 4 e 5 (6 vira 5).
 

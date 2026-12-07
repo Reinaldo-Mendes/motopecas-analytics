@@ -11,6 +11,14 @@
 --   Ativo    = até 2x o intervalo habitual;
 --   Em risco = até 4x;  Inativo = mais que isso.
 --   O intervalo habitual mínimo é 30 dias (motoboy/frota) ou 60 dias (uso pessoal).
+-- Cliente desde: mês da primeira visita (balcão ou OS concluída, o que vier primeiro). Se cair
+-- no primeiro mês do histórico, vira "nov/2024 ou antes": o cliente pode ser mais antigo que os
+-- dados.
+
+-- DATE '2025-03-10' -> 'mar/2025' (o strftime do DuckDB escreveria o mês em inglês)
+CREATE OR REPLACE MACRO mes_ano(d) AS
+    ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'][month(d)]
+    || '/' || year(d);
 
 CREATE OR REPLACE VIEW analise.clientes_perfil AS
 WITH visitas AS (
@@ -71,6 +79,11 @@ perfil AS (
         c.qtd_cadastros,
         f.qtd_visitas,
         f.primeira_visita,
+        CASE
+            WHEN date_trunc('month', f.primeira_visita) = date_trunc('month', r.data_inicial)
+                THEN mes_ano(f.primeira_visita) || ' ou antes'
+            ELSE mes_ano(f.primeira_visita)
+        END AS cliente_desde,
         f.ultima_visita,
         f.intervalo_medio_dias,
         r.data_referencia - f.ultima_visita AS dias_desde_ultima_visita,

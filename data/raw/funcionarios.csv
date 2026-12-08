@@ -1,11 +1,11 @@
 ﻿id_funcionario;nome;funcao;data_admissao;data_desligamento
-1;Carla Mendes;Atendente;2018-08-07;
-2;Juliana Rocha;Atendente;07/06/2019;06/08/2023
-3;Thiago Alves;Atendente;2023-07-07;
-4;Patrícia Gomes;Atendente;07/06/2024;06/09/2026
-5;Lucas Ferreira;Atendente;07/10/2026;
-11;Marcos Pereira;Mecânico;07/10/2017;
+1;Carla Mendes;Atendente;07/08/2018;
+2;Juliana Rocha;Atendente;2019-06-07;06/08/2023
+3;Thiago Alves;Atendente;07/07/2023;
+4;Patrícia Gomes;Atendente;07-06-2024;2026-09-06
+5;Lucas Ferreira;Atendente;07-10-2026;
+11;Marcos Pereira;Mecânico;07/10/17;
 12;Anderson Lima;Mecânico;2020-04-07;06/02/2024
-13;Rafael Souza;Mecânico;07/04/2023;
+13;Rafael Souza;Mecânico;07/04/23;
 14;Wellington Costa;Mecânico;07/03/2024;
-15;Diego Santos;Mecânico;2025-10-07;
+15;Diego Santos;Mecânico;07/10/2025;

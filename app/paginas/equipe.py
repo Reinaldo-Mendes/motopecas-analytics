@@ -279,7 +279,7 @@ with aba_balcao:
             hide_index=True,
             column_config={
                 "Atendente": st.column_config.TextColumn(
-                    width=170, help="'novo' = menos de 3 meses no período (fora dos destaques)."
+                    width=230, help="'novo' = menos de 3 meses no período (fora dos destaques)."
                 ),
                 "Meses": st.column_config.TextColumn(
                     help="Meses trabalhados no período: dias de contrato menos as férias."
@@ -420,7 +420,7 @@ with aba_oficina:
             hide_index=True,
             column_config={
                 "Mecânico": st.column_config.TextColumn(
-                    width=170, help="'novo' = menos de 3 meses no período (fora dos destaques)."
+                    width=230, help="'novo' = menos de 3 meses no período (fora dos destaques)."
                 ),
                 "Meses": st.column_config.TextColumn(
                     help="Meses trabalhados no período: dias de contrato menos as férias."

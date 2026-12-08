@@ -184,6 +184,32 @@ def test_quem_mais_fatura_nao_e_quem_mais_deixa_margem(balcao):
     assert margem.itens_por_pedido > vende.itens_por_pedido  # quem deixa margem oferece mais
 
 
+def test_achado_do_balcao_nao_depende_de_um_mes(con, pessoas):
+    """Sem o melhor mês de cada atendente, os líderes continuam os mesmos.
+
+    Protege contra um mês atípico (ex.: alguém sozinho no balcão) criar o achado.
+    """
+    vendas = con.execute(f"SELECT * FROM analise.vendas_atendente WHERE data {DOZE_MESES}").df()
+    vendas["margem"] = vendas.receita - vendas.custo
+    dias = dias_trabalhados(
+        con.execute("SELECT * FROM analise.equipe").df(),
+        con.execute("SELECT * FROM limpo.ferias").df(),
+        vendas.data.min(),
+        vendas.data.max(),
+    )
+    lideres = {}
+    for coluna in ("receita", "margem"):
+        serie = evolucao(vendas, "atendente", "data", coluna, dias[dias.funcao == "Atendente"],
+                         trimestral=False)  # fmt: skip
+        serie = serie[(serie.nome != "Média da equipe")]
+        sem_pico = serie.drop(serie.groupby("nome").por_mes.idxmax())
+        comparaveis = pessoas[(pessoas.funcao == "Atendente") & ~pessoas.novo].nome
+        totais = sem_pico[sem_pico.nome.isin(comparaveis)].groupby("nome")[["valor", "meses"]]
+        por_mes = totais.sum().valor / totais.sum().meses
+        lideres[coluna] = por_mes.idxmax()
+    assert lideres["receita"] != lideres["margem"]
+
+
 def test_novato_deixa_mais_vendas_sem_cliente(balcao):
     novato = balcao[balcao.novo].iloc[0]
     demais = balcao[~balcao.novo].identificados.sum() / balcao[~balcao.novo].pedidos.sum()

@@ -124,7 +124,10 @@ def test_catalogo_muda_com_lancamentos_e_itens_fora_de_linha(dados):
     # um item fora de linha vendeu no histórico e parou antes do fim
     ultima = dados.vendas.groupby("sku").data.max()
     assert (inativos.sku.map(ultima).dropna() < DATA_FIM - timedelta(days=30)).all()
-    assert inativos.sku.isin(ultima.index).mean() > 0.8
+    # quase todos venderam alguma vez (balcão ou oficina); um item de giro muito baixo pode
+    # sair de linha sem nunca ter vendido, como acontece numa loja de verdade
+    vendidos = set(ultima.index) | set(dados.itens_os.sku)
+    assert inativos.sku.isin(vendidos).mean() > 0.75
 
 
 def test_rotatividade_da_equipe(dados):
@@ -161,6 +164,25 @@ def test_ninguem_trabalha_de_ferias_nem_fora_do_contrato(dados):
     for f in dados.ferias.itertuples():
         do_funcionario = trabalho[trabalho.id == f.id_funcionario]
         assert not do_funcionario.data.between(f.inicio, f.fim).any()
+
+
+def test_ninguem_sai_de_ferias_com_a_equipe_desfalcada(dados):
+    """Nas férias de alguém, a função não fica com uma pessoa só por causa de uma vaga aberta.
+
+    Só com 2 pessoas na função (início do histórico) alguém fica sozinho nas férias do outro.
+    Exemplo do erro corrigido: uma atendente saiu, outra entrou em férias e o substituto só
+    chegou no mês seguinte; o único atendente faturou o triplo e criou um achado falso.
+    """
+    equipe = dados.funcionarios
+    for f in dados.ferias.itertuples():
+        funcao = equipe.set_index("id_funcionario").funcao[f.id_funcionario]
+        da_funcao = equipe[equipe.funcao == funcao]  # o substituto pode ser quem está de férias
+        for c in da_funcao.itertuples():
+            saida = c.data_desligamento
+            if c.id_funcionario == f.id_funcionario or saida is None or pd.isna(saida):
+                continue
+            chegada = da_funcao[da_funcao.data_admissao > saida].data_admissao.min()
+            assert not (f.inicio <= chegada and saida <= f.fim), (f, c.nome)
 
 
 def test_curva_abc_aproximadamente_80_20(dados):

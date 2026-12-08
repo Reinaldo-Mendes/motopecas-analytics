@@ -448,7 +448,7 @@ class Funcionario:
 # Nomes fictícios. Ao longo dos 5 anos, 2 atendentes e 1 mecânico saem e são substituídos.
 EQUIPE: tuple[Funcionario, ...] = (
     # Balcão
-    Funcionario(1, "Carla Mendes", ATENDENTE, 100, peso=1.8, chance_desconto=0.55,
+    Funcionario(1, "Carla Mendes", ATENDENTE, 100, peso=1.4, chance_desconto=0.55,
                 chance_desconto_10=0.85),  # vende muito, mas concentra os descontos
     Funcionario(2, "Juliana Rocha", ATENDENTE, 90, desligamento=40),
     Funcionario(3, "Thiago Alves", ATENDENTE, 41, chance_adicional=0.65),  # oferece item a mais
@@ -820,7 +820,9 @@ def gerar_equipe(
     simulação, `subtrair_meses(fim, desligamento)`).
     Férias: 30 dias corridos por ano trabalhado (como na CLT), tiradas nos 11 meses seguintes
     ao aniversário de admissão, sem coincidir com as de um colega da mesma função (alguém
-    precisa ficar no balcão e na oficina). Só entram as que caem no histórico.
+    precisa ficar no balcão e na oficina) nem com a vaga aberta por quem saiu (da saída até
+    o substituto chegar, com 15 dias de folga): ninguém sai de férias com a equipe desfalcada.
+    Só entram as que caem no histórico.
     """
     funcionarios = [
         {
@@ -835,6 +837,18 @@ def gerar_equipe(
         for f in EQUIPE
     ]
     funcao_de = {f.id_funcionario: f.funcao for f in EQUIPE}
+    folga = timedelta(days=15)
+    vagas_abertas = []  # (função, início, fim): de quem saiu até a chegada do substituto
+    for c in funcionarios:
+        if c["data_desligamento"] is None:
+            continue
+        chegadas = [
+            o["data_admissao"]
+            for o in funcionarios
+            if o["funcao"] == c["funcao"] and o["data_admissao"] > c["data_desligamento"]
+        ]
+        chegada = min(chegadas, default=c["data_desligamento"] + timedelta(days=30))
+        vagas_abertas.append((c["funcao"], c["data_desligamento"] - folga, chegada + folga))
     ferias: list[dict] = []
     for f, cadastro in zip(EQUIPE, funcionarios, strict=True):
         saida = (cadastro["data_desligamento"] or date.max - timedelta(days=1)) + timedelta(days=1)
@@ -844,16 +858,18 @@ def gerar_equipe(
             ano += 1
             if aniversario >= min(saida, fim):
                 break
-            colegas = [
+            bloqueados = [
                 (p["inicio"], p["fim"])
                 for p in ferias
                 if funcao_de[p["id_funcionario"]] == f.funcao
-            ]
-            for _ in range(30):  # tenta datas até achar uma sem colega de férias
+            ] + [(a, b) for funcao, a, b in vagas_abertas if funcao == f.funcao]
+            for _ in range(100):  # tenta datas até achar uma livre
                 comeco = aniversario + timedelta(days=int(rng.integers(0, 330)))
                 termino = comeco + timedelta(days=29)
-                if not any(comeco <= b and a <= termino for a, b in colegas):
+                if not any(comeco <= b and a <= termino for a, b in bloqueados):
                     break
+            else:  # nenhuma data livre: as férias daquele ano ficam para depois do histórico
+                continue
             if termino >= saida or termino < inicio or comeco > fim:
                 continue
             ferias.append({"id_funcionario": f.id_funcionario, "inicio": comeco, "fim": termino})

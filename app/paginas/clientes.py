@@ -5,8 +5,10 @@ import plotly.graph_objects as go
 import streamlit as st
 
 from componentes import cabecalho, escolher_grafico, secao
-from dados import banco_enviado, consultar, referencia
+from dados import banco_enviado, configuracao, consultar, referencia
 from formatacao import (
+    contar_meses,
+    descrever_meses,
     formatar_data,
     formatar_mes,
     formatar_moeda,
@@ -192,17 +194,24 @@ st.caption(
 )
 
 # ---- Frequência x gasto ----
+# mesma janela das notas F e M do RFM (src/config.py), em meses
+janela_rfm = descrever_meses(round(configuracao().dias_rfm * 12 / 365))
 secao(
     "Visitas × gasto de cada cliente",
-    "Cada ponto é um cliente, nos 24 meses de histórico.",
+    f"Cada ponto é um cliente, com as visitas e o gasto dos últimos {janela_rfm} (a mesma "
+    "janela das notas F e M, mais abaixo).",
 )
 pontos = clientes.assign(
-    x=clientes.qtd_visitas,
-    y=clientes.gasto_total.astype(float),
+    x=clientes.qtd_visitas_rfm,
+    y=clientes.gasto_rfm.astype(float),
     texto=[
         f"<b>{nome}</b><br>{tipo} · {visitas} visitas<br>Gasto: {formatar_moeda(total)}"
         for nome, tipo, visitas, total in zip(
-            clientes.nome, clientes.perfil, clientes.qtd_visitas, clientes.gasto_total, strict=True
+            clientes.nome,
+            clientes.perfil,
+            clientes.qtd_visitas_rfm,
+            clientes.gasto_rfm,
+            strict=True,
         )
     ],
 )
@@ -331,8 +340,9 @@ with st.expander("Como as notas são calculadas"):
         "cliente**: 60 dias sem aparecer é normal para quem usa a moto no fim de semana, mas "
         "grave para um motoboy. 5 = dentro do ritmo; 4 = até 1,5x; 3 = até 2x; 2 = até 4x; "
         "1 = mais que isso.\n"
-        "- **F (frequência)** e **M (valor monetário)**: visitas e gasto nos 24 meses, com a "
-        "posição do cliente entre todos em 5 faixas iguais (5 = os 20% maiores).\n"
+        "- **F (frequência)** e **M (valor monetário)**: visitas e gasto nos "
+        f"últimos {janela_rfm} (e não no histórico todo, que favoreceria o cliente mais "
+        "antigo), com a posição do cliente entre todos em 5 faixas iguais (5 = os 20% maiores).\n"
         "- **Segmento**: R 1 ou 2 sem vir há mais de 1 ano = *Perdidos*; R 1 ou 2 com F e M "
         "altos = *Não pode perder*; R 2 = *Esfriando*; R 1 = *Quase perdidos*; R 4+ com F e M "
         "4+ = *Campeões*; primeira visita há menos de 90 dias = *Novos*; média de F e M 3+ = "
@@ -413,12 +423,12 @@ else:
 
 # ---- Melhores clientes ----
 ref = referencia()
-meses_historico = round((ref.data_referencia - ref.data_inicial).days / 30.44)
-visitas = f"Visitas ({meses_historico} meses)"
+historico = descrever_meses(contar_meses(ref.data_inicial, ref.data_referencia))
+visitas = f"Visitas ({historico})"
 secao(
     "Quem mais comprou nos últimos 12 meses",
-    f"Ordem pelo gasto em 12 meses. As visitas e o intervalo entre elas contam os "
-    f"{meses_historico} meses de histórico; frota conta uma visita por dia, não por moto.",
+    "Ordem pelo gasto em 12 meses. As visitas e o intervalo entre elas contam todo o "
+    f"histórico ({historico}); frota conta uma visita por dia, não por moto.",
 )
 top = filtrados.sort_values("gasto_12m", ascending=False).head(10)
 st.dataframe(

@@ -22,8 +22,15 @@ uv run pytest                            # testes
 ```
 
 Os CSVs brutos ficam versionados, para você ver no GitHub como os dados chegam "sujos".
-O gerador é reproduzível: semente fixa (`--seed`, padrão 42) e histórico de 24 meses terminando
-em 26/11/2026 (`--data-fim`, aceita `hoje`).
+O gerador é reproduzível: semente fixa (`--seed`, padrão 42) e histórico de 5 anos terminando
+em 07/12/2026 (`--data-fim`, aceita `hoje`). O tamanho do histórico e a data final ficam num lugar
+só, `src/config.py` (`MESES_HISTORICO`, `DATA_FIM_PADRAO`); a data de início é calculada a partir
+deles, e o painel escreve todos os textos de período a partir da data de início dos dados.
+
+Em 5 anos, a loja fictícia muda como uma loja real: cresce (menos clientes, vendas e mecânicos
+no começo), reajusta preços e custos ~5% ao ano (os valores do painel são **nominais**, em reais
+de cada época), lança itens e tira outros de linha, e troca parte da equipe (atendentes e
+mecânicos entram, saem e tiram férias).
 
 ## Dados brutos (`data/raw/`)
 
@@ -31,11 +38,16 @@ CSVs separados por `;`, decimal com vírgula, como um ERP brasileiro exporta.
 
 | Arquivo | Conteúdo |
 |---|---|
-| `produtos.csv` | ~400 SKUs (Stock Keeping Unit, código de cada item do estoque), custo, preço e estoque |
+| `produtos.csv` | ~400 SKUs (Stock Keeping Unit, código de cada item do estoque) ativos e os que saíram de linha (`situacao`), custo, preço e estoque |
 | `clientes.csv` | Cadastro de clientes (PF e PJ) |
-| `vendas.csv` | Itens vendidos no balcão (uma linha por item; `id_cliente` vazio = consumidor final) |
+| `vendas.csv` | Itens vendidos no balcão (uma linha por item; `id_cliente` vazio = consumidor final), com o atendente (`id_vendedor`) e o custo da peça na data da venda |
 | `ordens_servico.csv` | OS (ordens de serviço) da oficina, com mão de obra e mecânico |
-| `itens_os.csv` | Peças usadas em cada OS |
+| `itens_os.csv` | Peças usadas em cada OS, com o custo na data |
+| `funcionarios.csv` | Equipe (planilha de RH, recursos humanos): função, admissão e desligamento |
+| `ferias.csv` | Férias de cada pessoa da equipe |
+
+As colunas `situacao`, `id_vendedor` e `custo_unitario` e os dois arquivos da equipe são
+opcionais: sem eles, o pipeline usa o custo do cadastro e trata todo item como ativo.
 
 Sujeira proposital: telefones faltando ou em formatos variados, clientes recadastrados com outra
 grafia, datas em formatos mistos, preços zerados, preços com "R$" no meio dos números e OS
@@ -54,18 +66,19 @@ O banco DuckDB é montado em três camadas (schemas):
 Os arquivos SQL rodam em ordem numérica:
 
 - `01_limpeza.sql`: datas em 4 formatos, decimal com vírgula, "R$" no meio do número, telefones
-  sem DDD, preços zerados (corrigidos pelo preço mais comum do mesmo item).
+  sem DDD, preços zerados (corrigidos pelo preço mais comum do mesmo item no mês mais próximo:
+  com inflação, o preço de outro ano estaria errado).
 - `02_clientes_unificados.sql`: junta cadastros duplicados por CPF/CNPJ, telefone ou nome,
-  recusando nomes ambíguos. Nos dados de teste: 92% dos duplicados encontrados, nenhum falso.
+  recusando nomes ambíguos. Nos dados de teste: 89% dos duplicados encontrados, nenhum falso.
 - `03_base_analitica.sql`: une balcão e oficina numa visão única de faturamento (OS canceladas
-  ficam de fora) e gera o relatório de qualidade dos dados.
+  ficam de fora), com o custo da peça na data da venda, e gera o relatório de qualidade.
 - `04_metricas_estoque.sql`: curva ABC, dias sem venda, cobertura e situação de cada SKU
   (sem giro, em falta, repor) e estoque por modelo de moto x motos atendidas na oficina.
 - `05_metricas_vendas.sql`: faturamento e margem mensais, margem por categoria.
 - `06_metricas_oficina.sql`: produção e prazo por mecânico, desempenho por serviço,
   orçamentos recusados por faixa de valor e venda casada (peça que combina com cada serviço).
 - `07_metricas_clientes.sql`: **perfil descoberto pelo comportamento** (o ERP não sabe quem é
-  motoboy) e status ativo / em risco / inativo. Acerta 96,6% dos perfis reais. Também prevê a
+  motoboy) e status ativo / em risco / inativo. Acerta 99,9% dos perfis reais. Também prevê a
   próxima troca de óleo de cada cliente pelo ritmo dele (mediana entre as trocas).
 - `08_metricas_comercial.sql`: descontos do balcão (quanto, para quem e efeito no ticket) e
   custo estimado de cada forma de pagamento. As taxas de maquininha e boleto são
@@ -76,13 +89,19 @@ Os arquivos SQL rodam em ordem numérica:
 - `10_metricas_graficos.sql`: movimento da oficina por dia da semana, sazonalidade por categoria e
   a cascata do resultado (do preço cheio ao que sobra).
 - `11_compras.sql`: compra sugerida da curva A para 30 dias de venda, ajustada pela época do ano.
-  O ajuste só vale quando o efeito se repete nos dois anos de histórico, pelo menor dos dois; em
+  O ajuste só vale quando o efeito se repete nos dois últimos anos, pelo menor dos dois; em
   óleo e filtros, só aumenta a compra. Premissas em `analise.premissas_compra` e
   `analise.categorias_so_aumentam`.
 - `12_metricas_rfm.sql`: **segmentação RFM** (Recência, Frequência e valor Monetário), com nota
-  de 1 a 5 em cada letra. A recência compara o tempo sem vir com o ritmo de cada cliente; o
+  de 1 a 5 em cada letra. A recência compara o tempo sem vir com o ritmo de cada cliente;
+  frequência e valor contam os últimos 24 meses (`MESES_RFM` em `src/config.py`); o
   segmento (não pode perder, esfriando, campeões...) traz a ação sugerida, em
   `analise.segmentos_rfm`.
+- `13_metricas_equipe.sql`: quem trabalhou na loja (`analise.equipe`; sem a planilha de RH, é
+  estimada pela primeira e pela última venda ou OS de cada pessoa), cada pedido com o atendente
+  e cada OS com o mecânico, venda casada e **retrabalho** (mesmo cliente, mesma moto e mesmo
+  serviço em até 30 dias, sem troca de óleo e revisão, que voltam por natureza). As contas por
+  mês trabalhado ficam em `src/equipe.py`.
 
 As métricas usam como "hoje" a última data com movimento nos dados, não o relógio do
 computador, então os números não mudam conforme o dia em que o dashboard é aberto.
@@ -106,8 +125,9 @@ explicando cada gráfico. `app/Home.py` monta o menu (`st.navigation`) e as pág
 | Visão geral | Resumo do negócio em 4 frases (vendas, origem, clientes e onde agir primeiro), como foi o último mês, o que fazer esta semana e os achados em cartões, do maior impacto em R$ para o menor |
 | Estoque | Dinheiro parado, itens em falta, o que comprar, mapa do estoque (treemap), curva ABC com a compra sugerida e estoque x motos atendidas |
 | Vendas e margem | Faturamento e sua origem, cascata do resultado, margem, giro × margem por item, sazonalidade, descontos sem critério, custo das formas de pagamento e chuva x pneus |
-| Oficina | Volume de OS, dia da semana mais cheio, orçamentos recusados, produção e prazo por mecânico, serviços e venda casada |
+| Oficina | Volume de OS, dia da semana mais cheio, orçamentos recusados, serviços e venda casada |
 | Clientes | Troca de óleo prevista para a semana, perfil descoberto pela frequência, visitas × gasto, intervalo entre visitas, segmentos RFM e a lista de quem sumiu, por prioridade |
+| Equipe | Abas Balcão e Oficina: quem fatura mais × quem deixa mais margem (ou mão de obra), tabela comparativa, produção e prazo por mecânico, evolução de cada pessoa contra a média e "onde pode melhorar". Tudo **por mês trabalhado** (sem férias e sem o tempo fora da loja) |
 | Dados brutos | Os CSVs exatamente como saíram do ERP, o antes × depois de cada correção e o download dos arquivos |
 | Seus dados | Envio dos arquivos da loja (do sistema ou da planilha modelo), de-para das colunas com sugestão automática e, ao confirmar, todo o painel com esses dados |
 
@@ -145,7 +165,7 @@ preencher a **planilha modelo** (uma aba de instruções e uma aba por tabela).
   `TRADUCOES`, em `src/planilha.py`.
 - **CSV de qualquer sistema:** o separador (`;`, `,` ou tab) e a codificação dos acentos são
   descobertos sozinhos.
-- **Colunas opcionais** (desconto, forma de pagamento, categoria, status da OS...) recebem um
+- **Colunas opcionais** (desconto, forma de pagamento, categoria, status da OS, atendente...) recebem um
   valor padrão quando não existem no arquivo. Sem a coluna de tipo, CPF ou CNPJ define se o
   cliente é pessoa física ou empresa. Os achados que dependem de um dado ausente saem do painel.
 - Os dados passam pelos **mesmos SQL** de limpeza e métricas da demonstração e vão para um

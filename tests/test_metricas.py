@@ -357,14 +357,14 @@ def test_segmentos_rfm():
         CREATE SCHEMA analise;
         CREATE VIEW analise.referencia AS SELECT DATE '2026-11-30' AS data_referencia;
         CREATE TABLE analise.clientes_perfil AS
-        SELECT * FROM (VALUES
+        SELECT *, qtd_visitas AS qtd_visitas_rfm FROM (VALUES
             ('A', 10, 1000, 100, DATE '2025-01-01'),  -- 3,3x o ritmo -> R2
             ('B', 10, 1000, 10, DATE '2025-01-01'),   -- dentro do ritmo -> R5
             ('C', 2, 100, 50, DATE '2025-01-01'),     -- 1,7x -> R3
             ('D', 2, 100, 90, DATE '2025-01-01'),     -- 3x -> R2
             ('E', 1, 50, 20, DATE '2026-11-10'),      -- primeira visita há 20 dias
             ('F', 10, 1000, 400, DATE '2024-01-01')   -- valioso, mas não vem há mais de 1 ano
-        ) AS t(nome, qtd_visitas, gasto_total, dias_desde_ultima_visita, primeira_visita),
+        ) AS t(nome, qtd_visitas, gasto_rfm, dias_desde_ultima_visita, primeira_visita),
         (SELECT 30 AS intervalo_habitual);
     """)
     con.execute((PASTA_SQL / "12_metricas_rfm.sql").read_text(encoding="utf-8"))
@@ -595,7 +595,9 @@ def test_fator_de_epoca_exige_os_dois_anos():
 
 def test_ajuste_de_epoca_encontra_o_dezembro_dos_acessorios(con):
     ajustes = dict(con.execute("SELECT categoria, ajuste FROM analise.ajuste_epoca").fetchall())
-    assert 1.6 < ajustes["Acessórios"] < 2.4
+    # O gerador multiplica os acessórios por 2,5 em dezembro, mas o item adicional que um
+    # atendente oferece o ano todo (suporte, luva, capa) engrossa a base: o pico medido é menor.
+    assert 1.3 < ajustes["Acessórios"] < 2.4
     assert all(0.7 < a < 1.3 for c, a in ajustes.items() if c != "Acessórios")
     # nos dados, óleo e filtros cairiam: sem a regra, o teste abaixo falharia
     assert ajustes["Óleo e lubrificantes"] == ajustes["Filtros"] == 1
@@ -671,10 +673,50 @@ def test_ritmo_de_troca_dos_motoboys_e_mensal(con):
     assert 25 <= mediana <= 35
 
 
-def test_desconto_em_15_por_cento_dos_pedidos(con):
-    # No balcão, o gerador dá 5% ou 10% de desconto em 15% dos pedidos
-    pct = valor(con, "SELECT avg((desconto_pct > 0)::INTEGER) FROM analise.pedidos_desconto")
-    assert 0.13 <= pct <= 0.17
+def test_desconto_concentrado_em_uma_atendente(con):
+    # No gerador, uma atendente dá desconto em ~55% dos pedidos; as outras, em ~8%
+    por_vendedor = con.execute("""
+        SELECT v.id_vendedor, sum(d.valor_desconto) AS valor
+        FROM analise.pedidos_desconto AS d
+        JOIN (SELECT DISTINCT numero_pedido, id_vendedor FROM limpo.vendas) AS v
+            USING (numero_pedido)
+        GROUP BY 1
+    """).df()
+    assert por_vendedor.valor.max() / por_vendedor.valor.sum() > 0.6
+
+
+def test_inicio_do_historico_vem_da_configuracao(con):
+    """A data inicial que o painel lê dos dados é a que src/config.py manda gerar."""
+    from config import MESES_HISTORICO, data_inicio_historico
+
+    assert valor(con, "SELECT data_inicial FROM analise.referencia") == data_inicio_historico()
+    assert valor(con, "SELECT meses_historico FROM analise.configuracao") == MESES_HISTORICO
+
+
+def test_margem_usa_o_custo_da_epoca(con):
+    """Com o custo de hoje nas vendas antigas, a margem de 2022 despencaria."""
+    margens = con.execute("""
+        SELECT year(data) AS ano, sum(receita - custo_total) / sum(receita) AS margem
+        FROM analise.itens_vendidos
+        GROUP BY 1 ORDER BY 1
+    """).fetchall()
+    valores = [m for _, m in margens]
+    assert max(valores) - min(valores) < 0.04
+    assert all(0.33 < m < 0.45 for m in valores)
+
+
+def test_item_fora_de_linha_sem_saldo_fica_fora_do_estoque(con):
+    inativos = valor(con, "SELECT count(*) FROM limpo.produtos WHERE situacao = 'Inativo'")
+    no_estoque = valor(con, "SELECT count(*) FROM analise.estoque WHERE fora_de_linha")
+    com_saldo = valor(
+        con,
+        "SELECT count(*) FROM limpo.produtos WHERE situacao = 'Inativo' AND estoque_atual > 0",
+    )
+    assert inativos > no_estoque == com_saldo > 0
+    em_falta = valor(
+        con, "SELECT count(*) FROM analise.estoque WHERE fora_de_linha AND situacao = 'Em falta'"
+    )
+    assert em_falta == 0
 
 
 def test_participacoes_somam_100_por_cento(con):

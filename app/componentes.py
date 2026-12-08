@@ -6,10 +6,12 @@ import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
 
-from dados import RAIZ  # noqa: F401  (garante src/ no caminho de importação)
+# dados vem primeiro: ele põe src/ no caminho de importação (diagnostico, formatacao, periodo)
+from dados import referencia
 from diagnostico import Achado
-from formatacao import formatar_mes
+from formatacao import formatar_mes, formatar_trimestre
 from graficos import barras_empilhadas, linhas
+from periodo import Periodo, agregar_trimestres, opcoes_periodo
 
 # chave -> (arquivo, título no menu, ícone). Os ícones são do Material Symbols, do Google.
 PAGINAS: dict[str, tuple[str, str, str]] = {
@@ -18,6 +20,7 @@ PAGINAS: dict[str, tuple[str, str, str]] = {
     "vendas": ("paginas/vendas.py", "Vendas e margem", ":material/payments:"),
     "oficina": ("paginas/oficina.py", "Oficina", ":material/build:"),
     "clientes": ("paginas/clientes.py", "Clientes", ":material/group:"),
+    "equipe": ("paginas/equipe.py", "Equipe", ":material/badge:"),
     "dados_brutos": ("paginas/dados_brutos.py", "Dados brutos", ":material/table_view:"),
     "seus_dados": ("paginas/seus_dados.py", "Seus dados", ":material/upload_file:"),
 }
@@ -56,14 +59,26 @@ def escolher_grafico(opcoes: list[str], chave: str) -> str:
     return escolha or opcoes[0]
 
 
-def grafico_faturamento(fat: pd.DataFrame, chave: str) -> go.Figure:
-    """Faturamento mensal em barras ou linhas, conforme o seletor.
+def escolher_periodo(chave: str) -> Periodo:
+    """Filtro de período da página; o padrão é o mais curto (os últimos 12 meses)."""
+    ref = referencia()
+    opcoes = {p.rotulo: p for p in opcoes_periodo(ref.data_inicial, ref.data_referencia)}
+    padrao = next(iter(opcoes))
+    escolha = st.segmented_control("Período", list(opcoes), default=padrao, key=chave)
+    return opcoes[escolha or padrao]
 
-    As linhas só usam meses completos: um mês pela metade pareceria uma queda nas vendas.
+
+def grafico_faturamento(fat: pd.DataFrame, chave: str, trimestral: bool = False) -> go.Figure:
+    """Faturamento por mês (ou trimestre) em barras ou linhas, conforme o seletor.
+
+    As linhas só usam períodos completos: um mês pela metade pareceria uma queda nas vendas.
     """
     em_linhas = escolher_grafico(["Barras", "Linhas"], chave) == "Linhas"
+    if trimestral:
+        fat = agregar_trimestres(fat)
     dados = fat[fat.mes_completo] if em_linhas else fat
-    rotulos = [formatar_mes(m) for m in dados.mes]
+    formatar = formatar_trimestre if trimestral else formatar_mes
+    rotulos = [formatar(m) for m in dados.mes]
     series = {
         "Peças no balcão": dados.pecas_balcao.tolist(),
         "Peças na oficina": dados.pecas_oficina.tolist(),

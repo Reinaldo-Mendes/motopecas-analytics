@@ -47,6 +47,28 @@ def formatar_mes(d: date) -> str:
     return f"{MESES_ABREV[d.month - 1]}/{d.year}"
 
 
+def formatar_trimestre(d: date) -> str:
+    """date(2026, 11, 1) -> '4º tri/2026'."""
+    return f"{(d.month - 1) // 3 + 1}º tri/{d.year}"
+
+
+def contar_meses(inicio: date, fim: date) -> int:
+    """Meses de histórico entre duas datas, arredondados (08/12/2021 a 07/12/2026 -> 60)."""
+    return round(((fim - inicio).days + 1) / 30.44)
+
+
+def descrever_meses(meses: int) -> str:
+    """12 -> '12 meses'; 60 -> '5 anos'; 30 -> '30 meses' (anos só acima de 2 e exatos)."""
+    if meses > 24 and meses % 12 == 0:
+        return f"{meses // 12} anos"
+    return f"{meses} meses"
+
+
+def descrever_historico(inicio: date, fim: date) -> str:
+    """Tamanho do histórico e desde quando: '5 anos (desde dez/2021)'."""
+    return f"{descrever_meses(contar_meses(inicio, fim))} (desde {formatar_mes(inicio)})"
+
+
 def formatar_telefone(digitos: str | None) -> str:
     """'35912345678' -> '(35) 91234-5678'; vazio -> 'sem telefone'."""
     if not isinstance(digitos, str) or len(digitos) != 11:  # None ou NaN do pandas

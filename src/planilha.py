@@ -49,6 +49,8 @@ FORMA_PAGAMENTO = (
     "condicao de pagamento",
 )  # fmt: skip
 NUMERO_OS = ("os", "n os", "no os", "numero os", "ordem", "ordem de servico", "numero ordem")
+# Custo gravado na venda (o ERP usa para o CMV, custo da mercadoria vendida)
+CUSTO_DA_VENDA = ("custo", "custo unitario", "custo medio", "cmv", "vlr custo", "valor custo")
 DATA_CADASTRO = ("cadastro", "data cadastro", "dt cadastro", "data inclusao", "dt inclusao")
 
 
@@ -101,6 +103,12 @@ ABAS = (
                 obrigatoria=False, sinonimos=CODIGO_CLIENTE,
             ),
             Coluna(
+                "id_vendedor", "Código ou nome de quem atendeu; vazio se não souber", "3",
+                obrigatoria=False,
+                sinonimos=("vendedor", "atendente", "cod vendedor", "codigo vendedor",
+                           "id vendedor", "vendedor id", "usuario", "funcionario"),
+            ),
+            Coluna(
                 "sku", "Código do produto (o mesmo do cadastro de produtos)", "OLE-0001",
                 sinonimos=CODIGO_PRODUTO,
             ),
@@ -108,6 +116,10 @@ ABAS = (
             Coluna(
                 "preco_unitario", "Preço de cada unidade, já com desconto", "36,81",
                 sinonimos=PRECO_UNITARIO,
+            ),
+            Coluna(
+                "custo_unitario", "Custo da peça na data da venda; vazio usa o do cadastro",
+                "22,40", obrigatoria=False, sinonimos=CUSTO_DA_VENDA,
             ),
             Coluna(
                 "desconto_pct", "Desconto dado, em fração (10% = 0,10)", "0,10",
@@ -168,6 +180,11 @@ ABAS = (
             Coluna(
                 "data_cadastro", "Data do cadastro do produto", "18/07/2022",
                 obrigatoria=False, sinonimos=DATA_CADASTRO,
+            ),
+            Coluna(
+                "situacao", "Ativo, ou Inativo se saiu de linha", "Ativo",
+                obrigatoria=False, padrao="Ativo",
+                sinonimos=("status", "ativo", "situacao produto", "status produto"),
             ),
         ),
         sinonimos=("produto", "estoque", "cadastro produtos", "itens", "catalogo"),
@@ -283,6 +300,10 @@ ABAS = (
             Coluna(
                 "preco_unitario", "Preço cobrado por unidade", "40,90",
                 sinonimos=PRECO_UNITARIO,
+            ),
+            Coluna(
+                "custo_unitario", "Custo da peça na data da OS; vazio usa o do cadastro",
+                "24,19", obrigatoria=False, sinonimos=CUSTO_DA_VENDA,
             ),
         ),
         sinonimos=("itens os", "pecas os", "pecas oficina", "produtos os", "itens da os",

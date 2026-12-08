@@ -15,9 +15,10 @@ SELECT * FROM (VALUES ('Óleo e lubrificantes'), ('Filtros')) AS t(categoria);
 
 
 -- Fator de cada categoria em cada mês do ano (1 = mês normal; 1,98 = vende 98% a mais).
--- Com 24 meses há só duas observações por mês, e um pico isolado pode ser acaso. Por isso o
--- fator só vale se o mês fugiu da média para o MESMO LADO nos DOIS anos, passando da variação
--- mínima em ambos, e usa o MENOR dos dois desvios. Senão, é 1 (sem ajuste).
+-- Usa os DOIS últimos anos (mesmo com mais histórico: o ritmo recente é o que vale para comprar).
+-- Duas observações por mês são pouco, e um pico isolado pode ser acaso. Por isso o fator só
+-- vale se o mês fugiu da média para o MESMO LADO nos DOIS anos, passando da variação mínima
+-- em ambos, e usa o MENOR dos dois desvios. Senão, é 1 (sem ajuste).
 -- Compara unidades por dia aberto: assim, meses longos ou incompletos não distorcem.
 CREATE OR REPLACE VIEW analise.fator_epoca AS
 WITH dias AS (

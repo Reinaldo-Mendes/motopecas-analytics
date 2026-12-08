@@ -11,8 +11,16 @@ Uso:
     uv run python src/gerar_dados.py --seed 7 --data-fim 2026-06-30
     uv run python src/gerar_dados.py --data-fim hoje
 
-Os CSVs ficam versionados no git; por isso a data final padrão é fixa (DATA_FIM_PADRAO).
-Para "rejuvenescer" os dados, mude essa constante e gere de novo.
+Os CSVs ficam versionados no git; por isso a data final padrão é fixa (DATA_FIM_PADRAO, em
+src/config.py, junto com o tamanho do histórico). Para "rejuvenescer" os dados, mude a data lá
+e gere de novo.
+
+Realismo de vários anos:
+- a loja cresce: menos clientes, vendas e mecânicos no começo do histórico;
+- preços e custos sobem ~5% ao ano, num reajuste anual por categoria (o preço de venda segue
+  o custo um mês depois, como acontece quando o fornecedor reajusta primeiro);
+- o catálogo muda: itens são lançados e outros saem de linha;
+- a equipe muda: gente entra, sai e tira férias, e cada pessoa tem o seu jeito de trabalhar.
 """
 
 from __future__ import annotations
@@ -28,9 +36,9 @@ import numpy as np
 import pandas as pd
 from faker import Faker
 
+from config import DATA_FIM_PADRAO, data_inicio_historico, subtrair_meses
+
 SEED_PADRAO = 42
-DATA_FIM_PADRAO = date(2026, 11, 26)
-MESES_HISTORICO = 24
 PASTA_SAIDA = Path(__file__).resolve().parent.parent / "data" / "raw"
 CIDADE = "Serra Alta"  # cidade fictícia de porte médio
 UF = "MG"
@@ -387,6 +395,74 @@ MIX_SERVICOS_PESSOAL = {
 FORMAS_PAGAMENTO = ["PIX", "Cartão de crédito", "Cartão de débito", "Dinheiro"]
 PESOS_PAGAMENTO = [0.40, 0.25, 0.15, 0.20]
 
+# Crescimento da loja: o movimento do primeiro dia do histórico vale 45% do movimento de hoje
+# e sobe em linha reta até 100%.
+CRESCIMENTO_INICIAL = 0.45
+# Inflação: um reajuste por ano em cada categoria (mês sorteado), entre 3,5% e 6,5%.
+REAJUSTE_ANUAL = (0.035, 0.065)
+MES_REAJUSTE_MAO_DE_OBRA = 3  # a tabela de serviços da oficina é reajustada todo março
+
+# Peças que "combinam" com o serviço (as mesmas de analise.oficina_venda_casada): a chance de
+# saírem junto depende de o mecânico oferecer.
+GRUPOS_CASADA = ("filtro_oleo", "camara", "vela")
+# Serviços que se repetem por natureza: voltar com eles em 30 dias não é retrabalho.
+SERVICOS_PERIODICOS = ("Troca de óleo", "Revisão geral")
+# Item adicional que o atendente oferece no balcão, conforme o que o cliente levou.
+COMPLEMENTOS = {
+    "oleo_motor": ("filtro_oleo", "lub_corrente"),
+    "pneu_dianteiro": ("camara",),
+    "pneu_traseiro": ("camara",),
+    "pastilha": ("fluido_freio",),
+    "lona": ("fluido_freio",),
+    "relacao": ("lub_corrente",),
+}
+ADICIONAL_PADRAO = ("suporte_celular", "luva", "capa_chuva", "manopla", "pisca", "lampada")
+
+ATENDENTE, MECANICO = "Atendente", "Mecânico"
+
+
+@dataclass(frozen=True)
+class Funcionario:
+    """Alguém da equipe e o jeito dele trabalhar (o que a análise da página Equipe deve achar).
+
+    Admissão e desligamento em MESES ANTES do fim dos dados: assim "contratado há 2 meses"
+    continua valendo quando a data final muda. desligamento=None = ainda trabalha na loja.
+    """
+
+    id_funcionario: int
+    nome: str
+    funcao: str
+    admissao: int
+    desligamento: int | None = None
+    peso: float = 1.0  # participação no movimento do dia, entre os colegas presentes
+    chance_desconto: float = 0.08  # atendente: pedidos com desconto
+    chance_desconto_10: float = 0.35  # atendente: dos descontos, quantos são de 10% (e não 5%)
+    chance_adicional: float = 0.0  # atendente: oferece um item a mais
+    chance_sem_cliente: float = 0.0  # atendente: não identifica o cliente cadastrado
+    casada: float = 1.0  # mecânico: multiplica a chance de a peça combinada sair junto
+    recusa: float = 1.0  # mecânico: multiplica a chance de o orçamento ser recusado
+    retrabalho: float = 0.03  # mecânico: chance de o serviço voltar em até 30 dias
+    lento: bool = False  # mecânico: atrasa metade dos serviços (fora a troca de óleo)
+
+
+# Nomes fictícios. Ao longo dos 5 anos, 2 atendentes e 1 mecânico saem e são substituídos.
+EQUIPE: tuple[Funcionario, ...] = (
+    # Balcão
+    Funcionario(1, "Carla Mendes", ATENDENTE, 100, peso=1.8, chance_desconto=0.55,
+                chance_desconto_10=0.85),  # vende muito, mas concentra os descontos
+    Funcionario(2, "Juliana Rocha", ATENDENTE, 90, desligamento=40),
+    Funcionario(3, "Thiago Alves", ATENDENTE, 41, chance_adicional=0.65),  # oferece item a mais
+    Funcionario(4, "Patrícia Gomes", ATENDENTE, 30, desligamento=3),
+    Funcionario(5, "Lucas Ferreira", ATENDENTE, 2, chance_sem_cliente=0.5),  # recém-contratado
+    # Oficina
+    Funcionario(11, "Marcos Pereira", MECANICO, 110, peso=1.3, casada=1.25, retrabalho=0.02),
+    Funcionario(12, "Anderson Lima", MECANICO, 80, desligamento=34, retrabalho=0.04),
+    Funcionario(13, "Rafael Souza", MECANICO, 44),
+    Funcionario(14, "Wellington Costa", MECANICO, 33, recusa=1.6),  # explica pouco o orçamento
+    Funcionario(15, "Diego Santos", MECANICO, 14, peso=0.9, casada=0.55, retrabalho=0.10,
+                lento=True),  # o último contratado: mais lento e com mais retrabalho
+)  # fmt: skip
+
 
 @dataclass
 class DadosSimulados:
@@ -397,6 +473,8 @@ class DadosSimulados:
     vendas: pd.DataFrame  # uma linha por item vendido no balcão
     ordens_servico: pd.DataFrame
     itens_os: pd.DataFrame
+    funcionarios: pd.DataFrame
+    ferias: pd.DataFrame
     data_inicio: date
     data_fim: date
 
@@ -404,14 +482,6 @@ class DadosSimulados:
 # --------------------------------------------------------------------------------------
 # Utilitários
 # --------------------------------------------------------------------------------------
-
-
-def subtrair_meses(d: date, meses: int) -> date:
-    """Volta `meses` meses a partir de `d` (ajusta o dia para meses mais curtos)."""
-    ano, mes = divmod(d.year * 12 + d.month - 1 - meses, 12)
-    mes += 1
-    ultimo_dia = (date(ano + mes // 12, mes % 12 + 1, 1) - timedelta(days=1)).day
-    return date(ano, mes, min(d.day, ultimo_dia))
 
 
 def arredondar_preco(valor: float) -> float:
@@ -438,6 +508,51 @@ def fator_sazonal(categoria: str, mes: int) -> float:
     if categoria == ACE and mes == 12:
         fator *= 2.5
     return fator
+
+
+def fator_crescimento(d: date, inicio: date, fim: date) -> float:
+    """Tamanho do movimento na data, em relação a hoje (CRESCIMENTO_INICIAL no início, 1 no fim)."""
+    t = (d - inicio).days / max((fim - inicio).days, 1)
+    return CRESCIMENTO_INICIAL + (1 - CRESCIMENTO_INICIAL) * t
+
+
+def numero_mes(d: date) -> int:
+    """Mês como um número só (ano * 12 + mês), para comparar e indexar meses."""
+    return d.year * 12 + d.month - 1
+
+
+def indice_de_precos(
+    reajustes: list[tuple[int, float]], inicio: date, fim: date, atraso: int = 0
+) -> dict[int, float]:
+    """Índice de cada mês do histórico, com 1 no último mês (preço de hoje = preço do cadastro).
+
+    `reajustes` = [(mês do reajuste, taxa)]. Um mês vale 1 / (produto dos reajustes que ainda
+    vão acontecer depois dele). `atraso` empurra os reajustes alguns meses para a frente: é
+    assim que o preço de venda segue o custo.
+    """
+    meses = range(numero_mes(inicio), numero_mes(fim) + 1)
+    indice = {}
+    for m in meses:
+        futuros = [1 + taxa for mes, taxa in reajustes if mes + atraso > m]
+        indice[m] = 1 / math.prod(futuros)
+    return indice
+
+
+def sortear_reajustes(
+    rng: np.random.Generator, inicio: date, fim: date, mes_do_ano: int
+) -> list[tuple[int, float]]:
+    """Um reajuste por ano, sempre no mesmo mês, até o penúltimo mês dos dados.
+
+    O último mês fica de fora para que o preço de venda (que vem um mês depois) já esteja
+    reajustado hoje: o cadastro de produtos mostra o preço em vigor.
+    """
+    ultimo = numero_mes(fim) - 1
+    reajustes = []
+    for ano in range(inicio.year, fim.year + 1):
+        mes = ano * 12 + mes_do_ano - 1
+        if numero_mes(inicio) < mes <= ultimo:
+            reajustes.append((mes, float(rng.uniform(*REAJUSTE_ANUAL))))
+    return reajustes
 
 
 # --------------------------------------------------------------------------------------
@@ -478,33 +593,76 @@ def gerar_produtos(rng: np.random.Generator, inicio: date, fim: date) -> pd.Data
                     }
                 )
     produtos = pd.DataFrame(linhas)
+    produtos = acrescentar_fora_de_linha(produtos, rng, contador)
     return definir_ciclo_de_vida(produtos, rng, inicio, fim)
+
+
+# Marcas que a loja deixou de trabalhar ao longo do histórico (os itens delas saíram de linha)
+MARCAS_ANTIGAS = {
+    OLEO: ("Havoline", "Elaion"),
+    PNEU: ("Maggion", "Vipal"),
+    REL: ("Cofap",),
+    FRE: ("Bendix",),
+    ELE: ("Hitachi",),
+    CAB: ("Paramount",),
+    FIL: ("Mann",),
+    ACE: ("San Marino",),
+}
+
+
+def acrescentar_fora_de_linha(
+    produtos: pd.DataFrame, rng: np.random.Generator, contador: dict[str, int]
+) -> pd.DataFrame:
+    """Cria ~14% de itens extras de marcas que saíram de linha (versões antigas de itens atuais).
+
+    Ficam no cadastro como "Inativo": o ERP não apaga um item que já teve venda.
+    """
+    escolhidos = produtos.sample(frac=0.14, random_state=rng)
+    antigos = []
+    for _, original in escolhidos.iterrows():
+        marca = str(rng.choice(MARCAS_ANTIGAS[original["categoria"]]))
+        prefixo = PREFIXO_SKU[original["categoria"]]
+        contador[prefixo] += 1
+        copia = original.copy()
+        copia["sku"] = f"{prefixo}-{contador[prefixo]:04d}"
+        copia["descricao"] = original["descricao"].replace(original["marca"], marca, 1)
+        copia["marca"] = marca
+        copia["popularidade"] = original["popularidade"] * rng.uniform(0.5, 1.5)
+        antigos.append(copia)
+    produtos["fora_de_linha"] = False
+    antigos = pd.DataFrame(antigos).assign(fora_de_linha=True)
+    return pd.concat([produtos, antigos], ignore_index=True)
 
 
 def definir_ciclo_de_vida(
     produtos: pd.DataFrame, rng: np.random.Generator, inicio: date, fim: date
 ) -> pd.DataFrame:
-    """Define cadastro e, para ~13% dos SKUs, a data a partir da qual o item parou de girar."""
+    """Define cadastro, lançamentos, saídas de linha e itens que pararam de girar (encalhe)."""
     n = len(produtos)
     dias_antes = rng.integers(30, 5 * 365, size=n)
     cadastro = [inicio - timedelta(days=int(x)) for x in dias_antes]
-    # 15% dos itens foram cadastrados durante o período (lançamentos)
-    novos = rng.random(n) < 0.15
+    fora = produtos["fora_de_linha"].to_numpy()
+    # 15% dos itens atuais foram lançados durante o período
+    novos = (rng.random(n) < 0.15) & ~fora
     dias_periodo = (fim - inicio).days
     for i in np.flatnonzero(novos):
         cadastro[i] = inicio + timedelta(days=int(rng.integers(0, dias_periodo - 60)))
     produtos["data_cadastro"] = cadastro
 
+    ultima_venda = [fim + timedelta(days=1)] * n  # padrão: vende até o fim
+    # Itens que saíram de linha: param de vender numa data ao longo do histórico
+    for i in np.flatnonzero(fora):
+        ultima_venda[i] = inicio + timedelta(days=int(rng.integers(120, dias_periodo - 30)))
     # Itens sem giro: sorteados entre os 60% menos populares (o "encalhe" típico)
     ordem = produtos["popularidade"].rank(pct=True)
-    candidatos = np.flatnonzero((ordem <= 0.6).to_numpy() & ~novos)
-    encalhados = rng.choice(candidatos, size=round(n * 0.13), replace=False)
-    ultima_venda = [fim + timedelta(days=1)] * n  # padrão: vende até o fim
+    candidatos = np.flatnonzero((ordem <= 0.6).to_numpy() & ~novos & ~fora)
+    encalhados = rng.choice(candidatos, size=round((~fora).sum() * 0.13), replace=False)
     for i in encalhados:
         ultima_venda[i] = fim - timedelta(days=int(rng.integers(185, 800)))
     produtos["vende_ate"] = ultima_venda
     produtos["sem_giro"] = False
     produtos.loc[encalhados, "sem_giro"] = True
+    produtos["situacao"] = np.where(fora, "Inativo", "Ativo")
     return produtos
 
 
@@ -537,18 +695,37 @@ def sortear_moto(rng: np.random.Generator) -> str:
     return str(rng.choice(list(MOTOS), p=list(MOTOS.values())))
 
 
+def sortear_chegada(rng: np.random.Generator, inicio: date, fim: date) -> date:
+    """Data de chegada de um cliente novo: mais provável no fim, quando a loja é maior.
+
+    Amostragem por rejeição: sorteia um dia qualquer e aceita com chance proporcional ao
+    tamanho da loja naquele dia.
+    """
+    dias = (fim - inicio).days - 20
+    while True:
+        d = inicio + timedelta(days=int(rng.integers(0, dias)))
+        if rng.random() < fator_crescimento(d, inicio, fim):
+            return d
+
+
+# Perfil -> (quantos clientes passam pela loja no histórico todo, chance de sumir)
+PERFIS_CLIENTE = {"motoboy": (230, 0.30), "pessoal": (1150, 0.22), "frota": (12, 0.15)}
+JA_CLIENTES_NO_INICIO = 0.32  # parte da base que já existia no primeiro dia do histórico
+
+
 def gerar_clientes(fake: Faker, rng: np.random.Generator, inicio: date, fim: date) -> pd.DataFrame:
     """Cria clientes dos perfis motoboy, uso pessoal e frota de empresa."""
-    perfis = ["motoboy"] * 220 + ["pessoal"] * 1100 + ["frota"] * 12
+    perfis = [p for p, (qtd, _) in PERFIS_CLIENTE.items() for _ in range(qtd)]
     linhas = []
     for id_cliente, perfil in enumerate(perfis, start=1):
         # Base de clientes cresce: parte já existia, parte chega ao longo do período
-        cadastro = inicio - timedelta(days=int(rng.integers(0, 3 * 365)))
-        if rng.random() < 0.45:
-            cadastro = inicio + timedelta(days=int(rng.integers(0, (fim - inicio).days - 20)))
+        if rng.random() < JA_CLIENTES_NO_INICIO:
+            cadastro = inicio - timedelta(days=int(rng.integers(0, 3 * 365)))
+        else:
+            cadastro = sortear_chegada(rng, inicio, fim)
         saida = None
-        if rng.random() < (0.25 if perfil == "motoboy" else 0.15):  # clientes que somem
-            saida = cadastro + timedelta(days=int(rng.integers(60, 600)))
+        if rng.random() < PERFIS_CLIENTE[perfil][1]:  # clientes que somem
+            saida = max(cadastro, inicio) + timedelta(days=int(rng.integers(60, 900)))
         n_motos = int(rng.integers(3, 9)) if perfil == "frota" else 1
         motos = [sortear_moto(rng) for _ in range(n_motos)]
         if perfil == "motoboy":  # motoboy prefere CG, Factor e Bros
@@ -634,15 +811,72 @@ def criar_duplicados(clientes: pd.DataFrame, rng: np.random.Generator, fim: date
 # --------------------------------------------------------------------------------------
 
 
+def gerar_equipe(
+    rng: np.random.Generator, inicio: date, fim: date
+) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Cadastro da equipe (admissão e desligamento) e as férias de cada um.
+
+    Desligamento = último dia de contrato (a pessoa trabalha até a véspera da data usada na
+    simulação, `subtrair_meses(fim, desligamento)`).
+    Férias: 30 dias corridos por ano trabalhado (como na CLT), tiradas nos 11 meses seguintes
+    ao aniversário de admissão, sem coincidir com as de um colega da mesma função (alguém
+    precisa ficar no balcão e na oficina). Só entram as que caem no histórico.
+    """
+    funcionarios = [
+        {
+            "id_funcionario": f.id_funcionario,
+            "nome": f.nome,
+            "funcao": f.funcao,
+            "data_admissao": subtrair_meses(fim, f.admissao),
+            "data_desligamento": None
+            if f.desligamento is None
+            else subtrair_meses(fim, f.desligamento) - timedelta(days=1),
+        }
+        for f in EQUIPE
+    ]
+    funcao_de = {f.id_funcionario: f.funcao for f in EQUIPE}
+    ferias: list[dict] = []
+    for f, cadastro in zip(EQUIPE, funcionarios, strict=True):
+        saida = (cadastro["data_desligamento"] or date.max - timedelta(days=1)) + timedelta(days=1)
+        ano = 1
+        while True:
+            aniversario = subtrair_meses(cadastro["data_admissao"], -12 * ano)
+            ano += 1
+            if aniversario >= min(saida, fim):
+                break
+            colegas = [
+                (p["inicio"], p["fim"])
+                for p in ferias
+                if funcao_de[p["id_funcionario"]] == f.funcao
+            ]
+            for _ in range(30):  # tenta datas até achar uma sem colega de férias
+                comeco = aniversario + timedelta(days=int(rng.integers(0, 330)))
+                termino = comeco + timedelta(days=29)
+                if not any(comeco <= b and a <= termino for a, b in colegas):
+                    break
+            if termino >= saida or termino < inicio or comeco > fim:
+                continue
+            ferias.append({"id_funcionario": f.id_funcionario, "inicio": comeco, "fim": termino})
+    return pd.DataFrame(funcionarios), pd.DataFrame(ferias)
+
+
 class Simulador:
     """Gera pedidos de balcão e ordens de serviço dia a dia, respeitando as regras."""
 
-    def __init__(self, produtos: pd.DataFrame, rng: np.random.Generator, inicio: date, fim: date):
+    def __init__(
+        self,
+        produtos: pd.DataFrame,
+        ferias: pd.DataFrame,
+        rng: np.random.Generator,
+        inicio: date,
+        fim: date,
+    ):
         self.rng = rng
         self.inicio = inicio
         self.fim = fim
         self.popularidade = produtos["popularidade"].to_numpy()
-        self.preco = produtos["preco_venda"].to_numpy()
+        self.preco = produtos["preco_venda"].to_numpy()  # preço de hoje
+        self.custo = produtos["custo"].to_numpy()  # custo de hoje
         self.skus = produtos["sku"].to_numpy()
         self.grupo_do_sku = produtos["grupo"].to_numpy()
         self.cadastro = np.array([d.toordinal() for d in produtos["data_cadastro"]])
@@ -655,18 +889,72 @@ class Simulador:
         grupo = produtos["grupo"].to_numpy()
         self.compativel = {m: (compat == m) | (compat == "Universal") for m in MOTOS}
         self.grupo = {g: grupo == g for g in np.unique(grupo)}
-        self.data_reajuste = subtrair_meses(fim, 12)
+        self.definir_inflacao(produtos["categoria"].to_numpy())
+        self.equipe = {f.nome: f for f in EQUIPE}
+        self.contrato = {
+            f.nome: (
+                subtrair_meses(fim, f.admissao),
+                date.max if f.desligamento is None else subtrair_meses(fim, f.desligamento),
+            )
+            for f in EQUIPE
+        }
+        ids = {f.id_funcionario: f.nome for f in EQUIPE}
+        self.ferias = [
+            (ids[p.id_funcionario], p.inicio, p.fim) for p in ferias.itertuples(index=False)
+        ]
+        self.presentes: dict[tuple[str, int], list[Funcionario]] = {}
         self.pedidos: list[dict] = []
         self.itens_pedido: list[dict] = []
         self.ordens: list[dict] = []
         self.itens_ordem: list[dict] = []
-        # 3 mecânicos desde o início; o 4º é contratado no 10º mês
-        self.mecanicos = [
-            ("Marcos Pereira", 1.3, inicio),
-            ("Anderson Lima", 1.0, inicio),
-            ("Rafael Souza", 1.0, inicio),
-            ("Diego Santos", 0.9, subtrair_meses(inicio, -10)),
-        ]
+
+    # ---- inflação ----
+    def definir_inflacao(self, categorias: np.ndarray) -> None:
+        """Índice de custo e de preço de cada categoria em cada mês (1 = valor de hoje)."""
+        self.categoria_do_sku = categorias
+        self.indice_custo: dict[str, dict[int, float]] = {}
+        self.indice_preco: dict[str, dict[int, float]] = {}
+        for categoria in PREFIXO_SKU:
+            mes_do_ano = int(self.rng.integers(1, 13))
+            reajustes = sortear_reajustes(self.rng, self.inicio, self.fim, mes_do_ano)
+            self.indice_custo[categoria] = indice_de_precos(reajustes, self.inicio, self.fim)
+            self.indice_preco[categoria] = indice_de_precos(
+                reajustes, self.inicio, self.fim, atraso=1
+            )
+        reajustes = sortear_reajustes(self.rng, self.inicio, self.fim, MES_REAJUSTE_MAO_DE_OBRA)
+        self.indice_mao_de_obra = indice_de_precos(reajustes, self.inicio, self.fim)
+        self.tabelas: dict[int, tuple[np.ndarray, np.ndarray]] = {}
+
+    def tabela_do_mes(self, d: date) -> tuple[np.ndarray, np.ndarray]:
+        """Preço de venda (R$ xx,90) e custo de todos os SKUs no mês de `d`."""
+        m = numero_mes(d)
+        if m not in self.tabelas:
+            idx_preco = np.array([self.indice_preco[c][m] for c in self.categoria_do_sku])
+            idx_custo = np.array([self.indice_custo[c][m] for c in self.categoria_do_sku])
+            precos = np.maximum(np.ceil(self.preco * idx_preco) - 0.10, 0.90)
+            self.tabelas[m] = (precos, np.round(self.custo * idx_custo, 2))
+        return self.tabelas[m]
+
+    # ---- equipe ----
+    def presentes_no_dia(self, funcao: str, d: date) -> list[Funcionario]:
+        """Quem da função está contratado e não está de férias na data."""
+        chave = (funcao, d.toordinal())
+        if chave not in self.presentes:
+            contratados = [
+                f
+                for f in EQUIPE
+                if f.funcao == funcao and self.contrato[f.nome][0] <= d < self.contrato[f.nome][1]
+            ]
+            de_ferias = {nome for nome, a, b in self.ferias if a <= d <= b}
+            presentes = [f for f in contratados if f.nome not in de_ferias]
+            self.presentes[chave] = presentes or contratados
+        return self.presentes[chave]
+
+    def sortear_funcionario(self, funcao: str, d: date) -> Funcionario:
+        """Sorteia quem atende, entre os presentes, pelo peso de cada um."""
+        presentes = self.presentes_no_dia(funcao, d)
+        pesos = np.array([f.peso for f in presentes])
+        return presentes[self.rng.choice(len(presentes), p=pesos / pesos.sum())]
 
     # ---- escolha de SKUs ----
     def pesos(self, d: date, filtro: np.ndarray | None = None) -> np.ndarray:
@@ -689,8 +977,25 @@ class Simulador:
             return 2 if moto in MOTOS_2_LITROS_OLEO or self.rng.random() < 0.1 else 1
         return 1 if self.rng.random() < 0.93 else 2
 
-    def desconto(self, perfil: str | None) -> float:
-        """Frota tem 10% fixo; balcão às vezes dá 5% ou 10%."""
+    def item_adicional(self, d: date, skus: list[int], moto: str | None) -> list[int]:
+        """Um item a mais, que combina com o que o cliente levou (ou um acessório)."""
+        grupos = COMPLEMENTOS.get(self.grupo_do_sku[skus[0]], ADICIONAL_PADRAO)
+        filtro = np.zeros(len(self.skus), dtype=bool)
+        for g in grupos:
+            filtro |= self.grupo.get(g, filtro)
+        if moto:
+            filtro &= self.compativel[moto]
+        filtro[skus] = False  # não repete o que já está no pedido
+        return self.sortear_skus(self.pesos(d, filtro), 1)
+
+    def desconto_balcao(self, atendente: Funcionario) -> float:
+        """Cada atendente tem o seu costume: a maioria quase não dá desconto."""
+        if self.rng.random() >= atendente.chance_desconto:
+            return 0.0
+        return 0.10 if self.rng.random() < atendente.chance_desconto_10 else 0.05
+
+    def desconto_oficina(self, perfil: str | None) -> float:
+        """Frota tem 10% fixo; na oficina, os demais às vezes ganham 5% ou 10%."""
         if perfil == "frota":
             return 0.10
         return float(self.rng.choice([0.0, 0.05, 0.10], p=[0.85, 0.10, 0.05]))
@@ -703,16 +1008,23 @@ class Simulador:
 
     # ---- registros ----
     def registrar_pedido(self, d: date, cliente_id, perfil, skus: list[int], moto=None):
-        """Grava um pedido de balcão e seus itens."""
+        """Grava um pedido de balcão e seus itens, com o preço e o custo do mês."""
         if not skus:
             return
+        atendente = self.sortear_funcionario(ATENDENTE, d)
+        if self.rng.random() < atendente.chance_adicional:
+            skus = skus + self.item_adicional(d, skus, moto)
+        if cliente_id is not None and self.rng.random() < atendente.chance_sem_cliente:
+            cliente_id = None  # vendeu como "consumidor final" sem pedir o cadastro
         chave = len(self.pedidos)
-        desconto = self.desconto(perfil)
+        desconto = self.desconto_balcao(atendente)
+        precos, custos = self.tabela_do_mes(d)
         self.pedidos.append(
             {
                 "chave": chave,
                 "data": d,
                 "id_cliente": cliente_id,
+                "id_vendedor": atendente.id_funcionario,
                 "forma_pagamento": self.pagamento(perfil),
             }
         )
@@ -722,23 +1034,37 @@ class Simulador:
                     "chave": chave,
                     "sku": self.skus[i],
                     "quantidade": self.quantidade(i, moto),
-                    "preco_unitario": round(self.preco[i] * (1 - desconto), 2),
+                    "preco_unitario": round(precos[i] * (1 - desconto), 2),
+                    "custo_unitario": custos[i],
                     "desconto_pct": desconto,
                 }
             )
 
-    def registrar_os(self, d: date, cliente_id, perfil, moto, placa, servico: str):
-        """Grava uma OS com mão de obra e as peças do serviço."""
-        mao_obra_base, pecas = SERVICOS[servico]
-        reajuste = 1.10 if d >= self.data_reajuste else 1.0  # tabela reajustada há 1 ano
-        mao_obra = round(mao_obra_base * reajuste * self.rng.uniform(0.9, 1.2) / 5) * 5
-        desconto = self.desconto(perfil)
-        skus = []
-        for grupo, prob in pecas:
-            if self.rng.random() < prob or (not skus and grupo == pecas[-1][0]):
-                filtro = self.grupo[grupo] & self.compativel[moto]
-                skus += self.sortear_skus(self.pesos(d, filtro), 1)
+    def registrar_os(self, d: date, cliente_id, perfil, moto, placa, servico: str, retorno_de=None):
+        """Grava uma OS com mão de obra e as peças do serviço.
+
+        `retorno_de` = chave da OS original quando o serviço volta (retrabalho): a volta é em
+        garantia, sem mão de obra nem peça cobrada.
+        """
         chave = len(self.ordens)
+        if retorno_de is None:
+            mecanico = self.sortear_funcionario(MECANICO, d)
+        else:
+            original = self.equipe[self.ordens[retorno_de]["mecanico"]]
+            presentes = self.presentes_no_dia(MECANICO, d)
+            mecanico = original if original in presentes else self.sortear_funcionario(MECANICO, d)
+        mao_obra_base, pecas = SERVICOS[servico]
+        reajuste = self.indice_mao_de_obra[numero_mes(d)]
+        mao_obra = round(mao_obra_base * reajuste * self.rng.uniform(0.9, 1.2) / 5) * 5
+        skus = []
+        if retorno_de is None:
+            for grupo, prob in pecas:
+                if grupo in GRUPOS_CASADA:
+                    prob = min(prob * mecanico.casada, 1.0)
+                if self.rng.random() < prob or (not skus and grupo == pecas[-1][0]):
+                    filtro = self.grupo[grupo] & self.compativel[moto]
+                    skus += self.sortear_skus(self.pesos(d, filtro), 1)
+        desconto = self.desconto_oficina(perfil)
         self.ordens.append(
             {
                 "chave": chave,
@@ -747,36 +1073,43 @@ class Simulador:
                 "moto": moto,
                 "placa": placa,
                 "servico": servico,
-                "mecanico": self.escolher_mecanico(d),
-                "valor_mao_obra": float(mao_obra),
+                "mecanico": mecanico.nome,
+                "valor_mao_obra": 0.0 if retorno_de is not None else float(mao_obra),
                 "forma_pagamento": self.pagamento(perfil),
+                "retorno_de": retorno_de,
             }
         )
+        precos, custos = self.tabela_do_mes(d)
         for i in skus:
             self.itens_ordem.append(
                 {
                     "chave": chave,
                     "sku": self.skus[i],
                     "quantidade": self.quantidade(i, moto),
-                    "preco_unitario": round(self.preco[i] * (1 - desconto), 2),
+                    "preco_unitario": round(precos[i] * (1 - desconto), 2),
+                    "custo_unitario": custos[i],
                 }
             )
-
-    def escolher_mecanico(self, d: date) -> str:
-        """Sorteia entre os mecânicos já contratados na data."""
-        ativos = [(nome, peso) for nome, peso, desde in self.mecanicos if desde <= d]
-        pesos = np.array([p for _, p in ativos])
-        return ativos[self.rng.choice(len(ativos), p=pesos / pesos.sum())][0]
+        volta = (
+            retorno_de is None
+            and servico not in SERVICOS_PERIODICOS
+            and self.rng.random() < mecanico.retrabalho
+        )
+        if volta:  # o problema volta dentro de 30 dias
+            d_volta = proximo_dia_util(d + timedelta(days=int(self.rng.integers(4, 27))))
+            if d_volta <= self.fim:
+                self.registrar_os(d_volta, cliente_id, perfil, moto, placa, servico, chave)
 
     # ---- comportamento ----
     def balcao_anonimo(self):
-        """Vendas de 'consumidor final' sem cadastro, com tendência de crescimento."""
+        """Vendas de 'consumidor final' sem cadastro, crescendo junto com a loja."""
         total_dias = (self.fim - self.inicio).days
         for n in range(total_dias + 1):
             d = self.inicio + timedelta(days=n)
             if d.weekday() == 6:
                 continue
-            lam = 20 * (0.6 if d.weekday() == 5 else 1.0) * (1 + 0.18 * n / total_dias)
+            lam = 23.6 * (0.6 if d.weekday() == 5 else 1.0)
+            lam *= fator_crescimento(d, self.inicio, self.fim)
             lam *= 1.2 if d.month == 12 else 1.0
             w = self.pesos(d)
             for _ in range(self.rng.poisson(lam)):
@@ -886,16 +1219,17 @@ def montar_tabelas(sim: Simulador) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataF
             "numero_pedido",
             "data",
             "id_cliente",
+            "id_vendedor",
             "sku",
             "quantidade",
             "preco_unitario",
+            "custo_unitario",
             "desconto_pct",
             "forma_pagamento",
         ]
     ]
 
     ordens = pd.DataFrame(sim.ordens).sort_values(["data_abertura", "chave"], kind="stable")
-    ordens["numero_os"] = np.arange(1, 1 + len(ordens))
     rng = sim.rng
     dias = rng.choice([0, 0, 0, 1, 1, 2, 3], size=len(ordens))
     longos = (
@@ -904,8 +1238,9 @@ def montar_tabelas(sim: Simulador) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataF
         .to_numpy()
     )
     dias = dias + longos * rng.integers(0, 2, size=len(ordens))
-    # O mecânico contratado por último ainda atrasa metade dos serviços (fora a troca de óleo)
-    novato = (ordens["mecanico"] == sim.mecanicos[-1][0]).to_numpy()
+    # O mecânico mais novo ainda atrasa metade dos serviços (fora a troca de óleo)
+    lentos = [f.nome for f in EQUIPE if f.lento]
+    novato = ordens["mecanico"].isin(lentos).to_numpy()
     nao_oleo = (ordens["servico"] != "Troca de óleo").to_numpy()
     dias = dias + (novato & nao_oleo & (ordens["chave"].to_numpy() % 2 == 0))
     conclusao = [
@@ -914,21 +1249,30 @@ def montar_tabelas(sim: Simulador) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataF
     ]
     # Cliente desiste mais quando o orçamento é alto: ~1% numa troca de óleo, até ~13% acima
     # de R$ 500 (pneu, relação). É o padrão que o diagnóstico de cancelamentos deve achar.
+    # Quem explica pior o orçamento (fator `recusa` do mecânico) perde mais.
     itens = pd.DataFrame(sim.itens_ordem)
     pecas = (itens["quantidade"] * itens["preco_unitario"]).groupby(itens["chave"]).sum()
     orcamento = ordens["valor_mao_obra"].to_numpy() + ordens["chave"].map(pecas).fillna(0)
-    chance_cancelar = 0.01 + 0.12 * np.clip((orcamento.to_numpy() - 150) / 350, 0, 1)
+    recusa = ordens["mecanico"].map({f.nome: f.recusa for f in EQUIPE}).to_numpy()
+    chance_cancelar = (0.01 + 0.12 * np.clip((orcamento.to_numpy() - 150) / 350, 0, 1)) * recusa
     status = np.where(rng.random(len(ordens)) < chance_cancelar, "Cancelada", "Concluída")
     status = status.astype(object)
+    retorno = ordens["retorno_de"].notna().to_numpy()
+    status[retorno] = "Concluída"  # a volta em garantia não tem orçamento para recusar
     em_aberto = np.array([c > sim.fim for c in conclusao])
     status[em_aberto] = "Em andamento"
     ordens["status"] = status
     ordens["data_conclusao"] = [
         None if s != "Concluída" else c for s, c in zip(status, conclusao, strict=True)
     ]
+    # Sem a OS original concluída, não existe a volta dela
+    concluidas = set(ordens.loc[ordens["status"] == "Concluída", "chave"])
+    orfas = retorno & ~ordens["retorno_de"].isin(concluidas).to_numpy()
+    ordens = ordens[~orfas].copy()
+    ordens["numero_os"] = np.arange(1, 1 + len(ordens))
     itens_os = pd.DataFrame(sim.itens_ordem).merge(ordens[["chave", "numero_os"]], on="chave")
     itens_os = itens_os.sort_values(["numero_os", "sku"]).drop(columns="chave")
-    itens_os = itens_os[["numero_os", "sku", "quantidade", "preco_unitario"]]
+    itens_os = itens_os[["numero_os", "sku", "quantidade", "preco_unitario", "custo_unitario"]]
     ordens = ordens[
         [
             "numero_os",
@@ -955,7 +1299,10 @@ def calcular_estoque(
     rng: np.random.Generator,
     fim: date,
 ) -> pd.DataFrame:
-    """Estoque atual coerente com o giro recente; encalhados ficam com saldo parado."""
+    """Estoque atual coerente com o giro recente; encalhados ficam com saldo parado.
+
+    Item fora de linha: quase sempre vendeu tudo; às vezes sobraram algumas unidades.
+    """
     corte = fim - timedelta(days=180)
     os_recentes = ordens.loc[ordens["data_abertura"] >= corte, "numero_os"]
     recentes = pd.concat(
@@ -968,34 +1315,52 @@ def calcular_estoque(
     media_mensal = produtos["sku"].map(giro).fillna(0).to_numpy()
     n = len(produtos)
     estoque = np.maximum(1, rng.poisson(media_mensal * rng.uniform(0.3, 2.5, size=n)))
-    parado = produtos["sem_giro"].to_numpy() | (media_mensal == 0)
+    fora = produtos["fora_de_linha"].to_numpy()
+    parado = (produtos["sem_giro"].to_numpy() | (media_mensal == 0)) & ~fora
     caro = produtos["custo"].to_numpy() > 100
     estoque[parado] = np.where(
         caro[parado], rng.integers(2, 7, size=parado.sum()), rng.integers(3, 16, size=parado.sum())
     )
-    ruptura = (~parado) & (rng.random(n) < 0.06)  # itens que acabaram e ninguém repôs
+    ruptura = (~parado) & ~fora & (rng.random(n) < 0.06)  # acabaram e ninguém repôs
     estoque[ruptura] = 0
+    sobrou = rng.random(n) < 0.3
+    estoque[fora] = np.where(sobrou[fora], rng.integers(1, 5, size=fora.sum()), 0)
     produtos["estoque_atual"] = estoque
-    produtos["estoque_minimo"] = np.maximum(1, np.ceil(media_mensal * 0.5)).astype(int)
+    minimo = np.maximum(1, np.ceil(media_mensal * 0.5)).astype(int)
+    produtos["estoque_minimo"] = np.where(fora, 0, minimo)
+    return produtos
+
+
+def congelar_precos_fora_de_linha(produtos: pd.DataFrame, sim: Simulador) -> pd.DataFrame:
+    """O cadastro de um item fora de linha guarda o último custo e preço, e não o de hoje."""
+    produtos = produtos.copy()
+    for i in np.flatnonzero(produtos["fora_de_linha"].to_numpy()):
+        precos, custos = sim.tabela_do_mes(produtos.at[i, "vende_ate"])
+        produtos.at[i, "preco_venda"] = float(precos[i])
+        produtos.at[i, "custo"] = float(custos[i])
     return produtos
 
 
 def simular_dados(seed: int = SEED_PADRAO, data_fim: date = DATA_FIM_PADRAO) -> DadosSimulados:
     """Gera todas as tabelas limpas de forma reproduzível."""
     fim = data_fim
-    inicio = subtrair_meses(fim, MESES_HISTORICO) + timedelta(days=1)
+    inicio = data_inicio_historico(fim)
     rng = np.random.default_rng(seed)
     fake = Faker("pt_BR")
     fake.seed_instance(seed)
 
     produtos = gerar_produtos(rng, inicio, fim)
     clientes = gerar_clientes(fake, rng, inicio, fim)
-    sim = Simulador(produtos, rng, inicio, fim)
+    funcionarios, ferias = gerar_equipe(rng, inicio, fim)
+    sim = Simulador(produtos, ferias, rng, inicio, fim)
     sim.balcao_anonimo()
     sim.clientes_cadastrados(clientes)
     vendas, ordens, itens_os = montar_tabelas(sim)
     produtos = calcular_estoque(produtos, vendas, ordens, itens_os, rng, fim)
-    return DadosSimulados(produtos, clientes, vendas, ordens, itens_os, inicio, fim)
+    produtos = congelar_precos_fora_de_linha(produtos, sim)
+    return DadosSimulados(
+        produtos, clientes, vendas, ordens, itens_os, funcionarios, ferias, inicio, fim
+    )
 
 
 # --------------------------------------------------------------------------------------
@@ -1070,6 +1435,7 @@ def aplicar_sujeira(dados: DadosSimulados, seed: int = SEED_PADRAO) -> dict[str,
             "estoque_atual",
             "estoque_minimo",
             "data_cadastro",
+            "situacao",
         ]
     ]
 
@@ -1098,6 +1464,7 @@ def aplicar_sujeira(dados: DadosSimulados, seed: int = SEED_PADRAO) -> dict[str,
     vendas["preco_unitario"] = zerar_alguns(vendas["preco_unitario"], rng, 0.007).map(
         formatar_decimal_br
     )
+    vendas["custo_unitario"] = vendas["custo_unitario"].map(formatar_decimal_br)
     vendas["desconto_pct"] = vendas["desconto_pct"].map(formatar_decimal_br)
 
     ordens = dados.ordens_servico.copy()
@@ -1109,6 +1476,15 @@ def aplicar_sujeira(dados: DadosSimulados, seed: int = SEED_PADRAO) -> dict[str,
     itens_os["preco_unitario"] = zerar_alguns(itens_os["preco_unitario"], rng, 0.005).map(
         formatar_decimal_br
     )
+    itens_os["custo_unitario"] = itens_os["custo_unitario"].map(formatar_decimal_br)
+
+    # Equipe e férias vêm de uma planilha de RH (recursos humanos), não do ERP
+    funcionarios = dados.funcionarios.copy()
+    for coluna in ("data_admissao", "data_desligamento"):
+        funcionarios[coluna] = [formatar_data_suja(d, rng) for d in funcionarios[coluna]]
+    ferias = dados.ferias.copy()
+    for coluna in ("inicio", "fim"):
+        ferias[coluna] = [formatar_data_suja(d, rng) for d in ferias[coluna]]
 
     return {
         "produtos": produtos,
@@ -1116,6 +1492,8 @@ def aplicar_sujeira(dados: DadosSimulados, seed: int = SEED_PADRAO) -> dict[str,
         "vendas": vendas,
         "ordens_servico": ordens,
         "itens_os": itens_os,
+        "funcionarios": funcionarios,
+        "ferias": ferias,
     }
 
 

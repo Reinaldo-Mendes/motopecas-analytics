@@ -23,7 +23,7 @@ from planilha import (
 )
 from test_planilha import PASTA_APP, brutos_recentes
 
-PAGINAS = ["visao_geral", "estoque", "vendas", "oficina", "clientes", "dados_brutos"]
+PAGINAS = ["visao_geral", "estoque", "vendas", "oficina", "clientes", "equipe", "dados_brutos"]
 
 # Como um ERP poderia exportar cada tabela: nome do arquivo e nome de cada coluna.
 EXPORTACAO_ERP = {
@@ -33,9 +33,11 @@ EXPORTACAO_ERP = {
             "numero_pedido": "Nº Pedido",
             "data": "Dt. Emissão",
             "id_cliente": "Cód. Cliente",
+            "id_vendedor": "Vendedor",
             "sku": "Cód. Produto",
             "quantidade": "Qtde",
             "preco_unitario": "Vlr. Unit.",
+            "custo_unitario": "Custo Unit.",
             "desconto_pct": "Desconto",
             "forma_pagamento": "Forma de Pagamento",
         },
@@ -53,6 +55,7 @@ EXPORTACAO_ERP = {
             "estoque_atual": "Saldo Estoque",
             "estoque_minimo": "Estoque Mín.",
             "data_cadastro": "Data Cadastro",
+            "situacao": "Situação",
         },
     ),
     "clientes": (
@@ -92,6 +95,7 @@ EXPORTACAO_ERP = {
             "sku": "Produto",
             "quantidade": "Quant.",
             "preco_unitario": "Valor Unitário",
+            "custo_unitario": "Custo",
         },
     ),
 }

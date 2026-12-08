@@ -11,6 +11,8 @@
 --   Ok        = o resto.
 -- Dias sem venda: desde a última venda; item que nunca vendeu conta desde o cadastro, mas nunca
 -- antes do início do histórico (antes disso não sabemos se vendeu).
+-- Item fora de linha (situação 'Inativo' no cadastro) só entra se ainda tiver saldo, e segue
+-- as mesmas regras de situação (o que sobrou dele costuma virar "Sem giro").
 
 CREATE OR REPLACE VIEW analise.estoque AS
 WITH ref AS (
@@ -30,7 +32,8 @@ saidas AS (
 ),
 base AS (
     SELECT
-        p.*,
+        p.* EXCLUDE (situacao),
+        p.situacao AS situacao_cadastro,
         s.ultima_saida,
         r.data_referencia
             - coalesce(s.ultima_saida, greatest(p.data_cadastro, r.data_inicial), r.data_inicial)
@@ -41,6 +44,7 @@ base AS (
     FROM limpo.produtos AS p
     LEFT JOIN saidas AS s USING (sku)
     CROSS JOIN ref AS r
+    WHERE p.situacao = 'Ativo' OR p.estoque_atual > 0
 ),
 abc AS (
     SELECT
@@ -61,6 +65,7 @@ SELECT
     preco_venda,
     estoque_atual,
     estoque_minimo,
+    situacao_cadastro = 'Inativo' AS fora_de_linha,
     estoque_atual * custo AS valor_estoque,  -- a preço de custo
     ultima_saida,
     dias_sem_venda,

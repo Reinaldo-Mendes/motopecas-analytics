@@ -137,8 +137,16 @@ def linha(
     return aplicar_layout(fig, legenda=False)
 
 
-def linhas(rotulos: list[str], series: dict[str, list[float]]) -> go.Figure:
-    """Uma linha por série (até 3), em reais, com legenda."""
+def linhas(
+    rotulos: list[str],
+    series: dict[str, list[float | None]],
+    prefixo: str = "R$ ",
+    formato_y: str = ",.0f",
+) -> go.Figure:
+    """Uma linha por série (até 3), em reais por padrão, com legenda.
+
+    Valor None vira um buraco na linha (mês sem dado), em vez de ligar os vizinhos.
+    """
     fig = go.Figure()
     for (nome, valores), cor in zip(series.items(), SERIES, strict=False):
         fig.add_scatter(
@@ -148,9 +156,9 @@ def linhas(rotulos: list[str], series: dict[str, list[float]]) -> go.Figure:
             mode="lines+markers",
             line={"color": cor, "width": 2},
             marker={"size": 8, "color": cor},
-            hovertemplate=f"<b>%{{x}}</b><br>{nome}: R$ %{{y:,.0f}}<extra></extra>",
+            hovertemplate=f"<b>%{{x}}</b><br>{nome}: {prefixo}%{{y:{formato_y}}}<extra></extra>",
         )
-    fig.update_yaxes(tickprefix="R$ ", tickformat=",.0f", rangemode="tozero")
+    fig.update_yaxes(tickprefix=prefixo, tickformat=formato_y, rangemode="tozero")
     return aplicar_layout(fig)
 
 

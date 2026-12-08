@@ -91,3 +91,8 @@ def calcular(nome: str, funcao: Callable):
 def referencia() -> pd.Series:
     """Datas inicial e de referência ("hoje") dos dados."""
     return consultar("SELECT * FROM analise.referencia").iloc[0]
+
+
+def configuracao() -> pd.Series:
+    """Períodos usados pelo SQL (vêm de src/config.py, gravados pelo pipeline)."""
+    return consultar("SELECT * FROM analise.configuracao").iloc[0]

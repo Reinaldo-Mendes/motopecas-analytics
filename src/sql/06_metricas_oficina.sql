@@ -105,31 +105,47 @@ GROUP BY o.mecanico
 ORDER BY dias_medios;
 
 
--- Venda casada na oficina: em cada serviço, quantas OS levaram a peça que "combina" com ele.
--- O potencial supõe que 60% das OS levassem o item (meta usada como premissa, ajustável).
+-- Venda casada na oficina: em cada serviço, a peça que "combina" com ele.
+CREATE OR REPLACE VIEW analise.pares_venda_casada AS
+SELECT * FROM (VALUES
+    ('Troca de óleo', 'Filtro de óleo', 'Filtro de óleo%'),
+    ('Troca de pneu', 'Câmara de ar', 'Câmara de ar%'),
+    ('Troca de relação', 'Lubrificante de corrente', 'Lubrificante de corrente%'),
+    ('Troca de pastilha/lona', 'Fluido de freio', 'Fluido de freio%'),
+    ('Revisão geral', 'Vela de ignição', 'Vela de ignição%')
+) AS t(servico, item, padrao);
+
+
+-- Uma linha por OS concluída de um serviço com par: levou a peça combinada ou não. É a base
+-- única da venda casada (o total da página Oficina e o "por mecânico" da página Equipe).
+CREATE OR REPLACE VIEW analise.os_venda_casada AS
+WITH com_item AS (
+    SELECT DISTINCT i.numero_documento AS numero_os, pr.item
+    FROM analise.itens_vendidos AS i
+    JOIN analise.pares_venda_casada AS pr ON i.descricao ILIKE pr.padrao
+    WHERE i.origem = 'Oficina'
+)
+SELECT
+    o.numero_os,
+    o.data_abertura,
+    o.mecanico,
+    pr.servico,
+    pr.item,
+    c.numero_os IS NOT NULL AS levou_item
+FROM analise.ordens_concluidas AS o
+JOIN analise.pares_venda_casada AS pr USING (servico)
+LEFT JOIN com_item AS c ON c.numero_os = o.numero_os AND c.item = pr.item;
+
+
+-- Venda casada dos últimos 12 meses por serviço. O potencial supõe que 60% das OS levassem o
+-- item (meta usada como premissa, ajustável).
 CREATE OR REPLACE VIEW analise.oficina_venda_casada AS
-WITH pares(servico, item, padrao) AS (
-    VALUES
-        ('Troca de óleo', 'Filtro de óleo', 'Filtro de óleo%'),
-        ('Troca de pneu', 'Câmara de ar', 'Câmara de ar%'),
-        ('Troca de relação', 'Lubrificante de corrente', 'Lubrificante de corrente%'),
-        ('Troca de pastilha/lona', 'Fluido de freio', 'Fluido de freio%'),
-        ('Revisão geral', 'Vela de ignição', 'Vela de ignição%')
-),
-meta AS (SELECT 0.60 AS taxa_meta),
+WITH meta AS (SELECT 0.60 AS taxa_meta),
 os_12m AS (
-    SELECT o.numero_os, o.servico
-    FROM analise.ordens_concluidas AS o
+    SELECT v.*
+    FROM analise.os_venda_casada AS v
     CROSS JOIN analise.referencia AS r
-    WHERE o.data_abertura > r.data_referencia - 365
-),
-com_item AS (
-    SELECT DISTINCT os.numero_os, pr.item
-    FROM os_12m AS os
-    JOIN pares AS pr USING (servico)
-    JOIN analise.itens_vendidos AS i
-        ON i.origem = 'Oficina' AND i.numero_documento = os.numero_os
-       AND i.descricao ILIKE pr.padrao
+    WHERE v.data_abertura > r.data_referencia - 365
 ),
 preco_item AS (  -- quanto o item rende em média, em receita e em margem, por unidade vendida
     SELECT
@@ -137,26 +153,24 @@ preco_item AS (  -- quanto o item rende em média, em receita e em margem, por u
         sum(i.receita) / sum(i.quantidade) AS receita_unidade,
         sum(i.receita - i.custo_total) / sum(i.quantidade) AS margem_unidade
     FROM analise.itens_vendidos AS i
-    JOIN pares AS pr ON i.descricao ILIKE pr.padrao
+    JOIN analise.pares_venda_casada AS pr ON i.descricao ILIKE pr.padrao
     GROUP BY pr.item
 )
 SELECT
-    pr.servico,
-    pr.item,
-    count(DISTINCT os.numero_os) AS qtd_os,
-    count(DISTINCT c.numero_os) AS qtd_com_item,
-    count(DISTINCT c.numero_os) / count(DISTINCT os.numero_os) AS taxa_atual,
+    os.servico,
+    os.item,
+    count(*) AS qtd_os,
+    count(*) FILTER (WHERE os.levou_item) AS qtd_com_item,
+    count(*) FILTER (WHERE os.levou_item) / count(*) AS taxa_atual,
     m.taxa_meta,
     p.receita_unidade,
     -- sem nenhuma venda do item não há preço de referência: o potencial fica 0
-    greatest(m.taxa_meta * count(DISTINCT os.numero_os) - count(DISTINCT c.numero_os), 0)
+    greatest(m.taxa_meta * count(*) - count(*) FILTER (WHERE os.levou_item), 0)
         * coalesce(p.receita_unidade, 0) AS receita_potencial_12m,
-    greatest(m.taxa_meta * count(DISTINCT os.numero_os) - count(DISTINCT c.numero_os), 0)
+    greatest(m.taxa_meta * count(*) - count(*) FILTER (WHERE os.levou_item), 0)
         * coalesce(p.margem_unidade, 0) AS margem_potencial_12m
-FROM pares AS pr
-JOIN os_12m AS os USING (servico)
-LEFT JOIN com_item AS c ON c.numero_os = os.numero_os AND c.item = pr.item
-LEFT JOIN preco_item AS p ON p.item = pr.item
+FROM os_12m AS os
+LEFT JOIN preco_item AS p ON p.item = os.item
 CROSS JOIN meta AS m
-GROUP BY pr.servico, pr.item, m.taxa_meta, p.receita_unidade, p.margem_unidade
+GROUP BY os.servico, os.item, m.taxa_meta, p.receita_unidade, p.margem_unidade
 ORDER BY receita_potencial_12m DESC;

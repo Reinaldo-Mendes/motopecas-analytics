@@ -1,6 +1,8 @@
 -- 03_base_analitica.sql
 -- Views (consultas salvas, recalculadas a cada leitura) que o dashboard e o bot consomem.
 -- Regra de faturamento: balcão entra sempre; oficina só OS "Concluída", na data de abertura.
+-- Custo: o da data da venda (custo_unitario do ERP). Sem ele, o custo atual do cadastro; com
+-- inflação isso subestimaria a margem das vendas antigas, por isso o custo da venda vem antes.
 
 CREATE SCHEMA IF NOT EXISTS analise;
 
@@ -17,7 +19,7 @@ SELECT
     v.quantidade,
     v.preco_unitario,
     v.quantidade * v.preco_unitario AS receita,
-    v.quantidade * p.custo AS custo_total,
+    v.quantidade * coalesce(v.custo_unitario, p.custo) AS custo_total,
     v.forma_pagamento
 FROM limpo.vendas AS v
 JOIN limpo.produtos AS p USING (sku)
@@ -36,7 +38,7 @@ SELECT
     i.quantidade,
     i.preco_unitario,
     i.quantidade * i.preco_unitario,
-    i.quantidade * p.custo,
+    i.quantidade * coalesce(i.custo_unitario, p.custo),
     o.forma_pagamento
 FROM limpo.itens_os AS i
 JOIN limpo.ordens_servico AS o USING (numero_os)

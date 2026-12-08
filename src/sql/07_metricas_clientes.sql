@@ -12,8 +12,10 @@
 --   Em risco = até 4x;  Inativo = mais que isso.
 --   O intervalo habitual mínimo é 30 dias (motoboy/frota) ou 60 dias (uso pessoal).
 -- Cliente desde: mês da primeira visita (balcão ou OS concluída, o que vier primeiro). Se cair
--- no primeiro mês do histórico, vira "nov/2024 ou antes": o cliente pode ser mais antigo que os
--- dados.
+-- no primeiro mês do histórico, vira "<mês inicial> ou antes" (ex.: "dez/2021 ou antes"): o
+-- cliente pode ser mais antigo que os dados.
+-- Visitas e gasto aparecem duas vezes: no histórico todo e na janela do RFM (dias_rfm em
+-- analise.configuracao, que vem de src/config.py), usada nas notas F e M.
 
 -- DATE '2025-03-10' -> 'mar/2025' (o strftime do DuckDB escreveria o mês em inglês)
 CREATE OR REPLACE MACRO mes_ano(d) AS
@@ -30,14 +32,17 @@ WITH visitas AS (
 ),
 frequencia AS (
     SELECT
-        id_cliente,
+        v.id_cliente,
         count(*) AS qtd_visitas,
+        count(*) FILTER (WHERE v.data > r.data_referencia - c.dias_rfm) AS qtd_visitas_rfm,
         min(data) AS primeira_visita,
         max(data) AS ultima_visita,
         CASE WHEN count(*) > 1 THEN (max(data) - min(data)) / (count(*) - 1) END
             AS intervalo_medio_dias
-    FROM visitas
-    GROUP BY id_cliente
+    FROM visitas AS v
+    CROSS JOIN analise.referencia AS r
+    CROSS JOIN analise.configuracao AS c
+    GROUP BY v.id_cliente
 ),
 gasto AS (
     SELECT id_cliente, data, receita FROM analise.itens_vendidos WHERE id_cliente IS NOT NULL
@@ -50,9 +55,12 @@ gasto_total AS (
         g.id_cliente,
         sum(g.receita) AS gasto_total,
         coalesce(sum(g.receita) FILTER (WHERE g.data > r.data_referencia - 365), 0)
-            AS gasto_12m
+            AS gasto_12m,
+        coalesce(sum(g.receita) FILTER (WHERE g.data > r.data_referencia - c.dias_rfm), 0)
+            AS gasto_rfm
     FROM gasto AS g
     CROSS JOIN analise.referencia AS r
+    CROSS JOIN analise.configuracao AS c
     GROUP BY g.id_cliente
 ),
 motos AS (  -- moto principal = a mais frequente; empate: a primeira em ordem alfabética
@@ -78,6 +86,7 @@ perfil AS (
         c.tipo_pessoa,
         c.qtd_cadastros,
         f.qtd_visitas,
+        f.qtd_visitas_rfm,
         f.primeira_visita,
         CASE
             WHEN date_trunc('month', f.primeira_visita) = date_trunc('month', r.data_inicial)
@@ -89,6 +98,7 @@ perfil AS (
         r.data_referencia - f.ultima_visita AS dias_desde_ultima_visita,
         g.gasto_total,
         g.gasto_12m,
+        g.gasto_rfm,
         coalesce(m.qtd_motos, 0) AS qtd_motos,
         m.moto_principal,
         CASE

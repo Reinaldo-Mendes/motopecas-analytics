@@ -3,16 +3,18 @@
 import pandas as pd
 import streamlit as st
 
-from componentes import cabecalho, escolher_grafico, secao
-from dados import calcular, consultar
+from componentes import agregar_trimestres, cabecalho, escolher_grafico, escolher_periodo, secao
+from dados import calcular, consultar, referencia
 from diagnostico import resumo_descontos, resumo_recebimentos, tem_oficina
 from formatacao import (
     MESES_ABREV,
+    descrever_historico,
     formatar_mes,
     formatar_moeda,
     formatar_moeda_curta,
     formatar_numero,
     formatar_pct,
+    formatar_trimestre,
 )
 from graficos import (
     NEUTRO,
@@ -28,21 +30,12 @@ from graficos import (
 
 cabecalho("Vendas e margem", "Quanto entra, quanto sobra e o que come a margem no caminho.")
 
-periodo = (
-    st.segmented_control(
-        "Período", ["Últimos 12 meses", "Últimos 24 meses"], default="Últimos 12 meses"
-    )
-    or "Últimos 12 meses"
-)
-dias = 365 if periodo == "Últimos 12 meses" else 730
-filtro_data = f"data > (SELECT data_referencia FROM analise.referencia) - {dias}"
+periodo = escolher_periodo("periodo_vendas")
+filtro_data = periodo.filtro("data")
 
-fat = consultar(f"""
-    SELECT * FROM analise.faturamento_mensal
-    WHERE mes > (SELECT date_trunc('month', data_referencia) FROM analise.referencia)
-                - INTERVAL {dias // 30} MONTH
-    ORDER BY mes
-""")
+fat = consultar(
+    f"SELECT * FROM analise.faturamento_mensal WHERE {periodo.filtro_mes()} ORDER BY mes"
+)
 itens = consultar(f"SELECT * FROM analise.itens_vendidos WHERE {filtro_data}")
 pedidos = consultar(f"""
     SELECT count(DISTINCT numero_pedido) AS qtd, sum(quantidade * preco_unitario) AS receita
@@ -50,7 +43,7 @@ pedidos = consultar(f"""
 """).iloc[0]
 mao = (
     consultar(f"""SELECT sum(valor_mao_obra) AS v FROM analise.ordens_concluidas
-                    WHERE data_abertura > (SELECT data_referencia FROM analise.referencia) - {dias}
+                    WHERE {periodo.filtro("data_abertura")}
                  """)
     .iloc[0]
     .v
@@ -187,11 +180,15 @@ st.caption(
 )
 
 
-secao("Margem das peças por mês")
-completos = fat[fat.mes_completo]
+# nos períodos longos, por trimestre: 60 pontos mensais viram um serrote ilegível no celular
+fat_margem = agregar_trimestres(fat) if periodo.trimestral else fat
+formatar_periodo = formatar_trimestre if periodo.trimestral else formatar_mes
+unidade = "Trimestre" if periodo.trimestral else "Mês"
+secao(f"Margem das peças por {unidade.lower()}", f"Só {unidade.lower()}s completos.")
+completos = fat_margem[fat_margem.mes_completo]
 margens = completos.margem_pecas_pct * 100
 fig = linha(
-    [formatar_mes(m) for m in completos.mes],
+    [formatar_periodo(m) for m in completos.mes],
     margens.tolist(),
     "Margem",
     formato_y=",.0f",
@@ -203,15 +200,15 @@ fig.update_yaxes(range=[margens.min() - 2, margens.max() + 2], dtick=1)
 mostrar(
     fig,
     completos.assign(
-        Mês=[formatar_mes(m) for m in completos.mes],
+        **{unidade: [formatar_periodo(m) for m in completos.mes]},
         Margem=completos.margem_pecas_pct.map(formatar_pct),
-    )[["Mês", "Margem"]],
+    )[[unidade, "Margem"]],
 )
 if len(completos) > 1:
     inicio, fim = completos.iloc[0], completos.iloc[-1]
     pp = (fim.margem_pecas_pct - inicio.margem_pecas_pct) * 100
     st.caption(
-        f"De {formatar_mes(inicio.mes)} a {formatar_mes(fim.mes)}, a margem foi de "
+        f"De {formatar_periodo(inicio.mes)} a {formatar_periodo(fim.mes)}, a margem foi de "
         f"{formatar_pct(inicio.margem_pecas_pct)} para {formatar_pct(fim.margem_pecas_pct)} "
         f"({'+' if pp >= 0 else '-'}{formatar_numero(abs(pp), 1)} p.p., pontos percentuais). "
         f"O eixo vai só de {formatar_numero(margens.min() - 2)}% a "
@@ -424,9 +421,11 @@ mostrar(
 )
 
 # ---- Sazonalidade ----
+ref = referencia()
 secao(
     "Quando cada categoria vende mais",
-    "Venda por dia aberto contra a média da própria categoria, nos 24 meses.",
+    "Venda por dia aberto contra a média da própria categoria, em todo o histórico: "
+    f"{descrever_historico(ref.data_inicial, ref.data_referencia)}.",
 )
 sazonal = consultar("SELECT * FROM analise.sazonalidade_categoria")
 # pivot: cada mês vira uma coluna (como um Map<Categoria, Map<Mes, Valor>> em Java)

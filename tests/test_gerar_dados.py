@@ -7,7 +7,10 @@ import pandas as pd
 import pytest
 from faker import Faker
 
+from config import DATA_FIM_PADRAO, MESES_HISTORICO, data_inicio_historico
 from gerar_dados import (
+    ATENDENTE,
+    MECANICO,
     aplicar_sujeira,
     gerar_clientes,
     gerar_produtos,
@@ -16,7 +19,7 @@ from gerar_dados import (
     subtrair_meses,
 )
 
-DATA_FIM = date(2026, 11, 26)
+DATA_FIM = DATA_FIM_PADRAO
 
 
 @pytest.fixture(scope="module")
@@ -47,7 +50,7 @@ def test_subtrair_meses_ajusta_fim_de_mes():
 
 
 def test_catalogo_e_clientes_sao_reproduziveis():
-    inicio = subtrair_meses(DATA_FIM, 24)
+    inicio = data_inicio_historico(DATA_FIM)
 
     def gerar():
         rng = np.random.default_rng(1)
@@ -62,17 +65,102 @@ def test_catalogo_e_clientes_sao_reproduziveis():
     )
 
 
-def test_catalogo_tem_cerca_de_400_skus_unicos(dados):
-    assert 350 <= len(dados.produtos) <= 450
+def test_catalogo_tem_cerca_de_400_skus_ativos(dados):
+    ativos = dados.produtos[dados.produtos.situacao == "Ativo"]
+    assert 350 <= len(ativos) <= 450
     assert dados.produtos.sku.is_unique
     assert dados.produtos.categoria.nunique() == 8
 
 
-def test_periodo_de_24_meses_sem_domingos(dados):
+def test_periodo_vem_da_configuracao_sem_domingos(dados):
+    """O histórico tem MESES_HISTORICO meses: começa no dia seguinte a 'fim - N meses'."""
+    assert dados.data_inicio == data_inicio_historico(DATA_FIM, MESES_HISTORICO)
+    assert dados.data_inicio == subtrair_meses(DATA_FIM, MESES_HISTORICO) + timedelta(days=1)
     datas = pd.to_datetime(dados.vendas.data)
-    assert datas.min().date() >= subtrair_meses(DATA_FIM, 24)
-    assert datas.max().date() <= DATA_FIM
+    assert datas.min().date() == dados.data_inicio  # o balcão abre todo dia
+    assert datas.max().date() == DATA_FIM
     assert (datas.dt.day_of_week != 6).all()
+
+
+def anos_completos(serie_datas: pd.Series) -> pd.Series:
+    """Quantas linhas por ano, só dos anos com os 12 meses no histórico."""
+    anos = pd.to_datetime(serie_datas).dt.year
+    meses = pd.to_datetime(serie_datas).dt.to_period("M").groupby(anos).nunique()
+    return anos.value_counts().sort_index()[meses == 12]
+
+
+def test_loja_cresce_ao_longo_dos_anos(dados):
+    pedidos = dados.vendas.drop_duplicates("numero_pedido")
+    for por_ano in (
+        anos_completos(pedidos.data),
+        anos_completos(dados.ordens_servico.data_abertura),
+    ):
+        assert len(por_ano) >= 4
+        assert por_ano.is_monotonic_increasing
+        assert por_ano.iloc[0] < 0.75 * por_ano.iloc[-1]
+
+
+def test_precos_e_custos_sobem_cerca_de_5_por_cento_ao_ano(dados):
+    vendas = dados.vendas[dados.vendas.desconto_pct == 0].copy()
+    vendas["ano"] = pd.to_datetime(vendas.data).dt.year
+    anos = anos_completos(dados.vendas.data).index
+    primeiro, ultimo = anos[0], anos[-1]
+    for coluna in ("preco_unitario", "custo_unitario"):
+        mediana = vendas.groupby(["sku", "ano"])[coluna].median().unstack()
+        subida = (mediana[ultimo] / mediana[primeiro]).median()
+        assert 1.03 ** (ultimo - primeiro) <= subida <= 1.07 ** (ultimo - primeiro)
+    # o preço acompanha o custo: a margem não derrete nos anos antigos
+    vendas["margem"] = 1 - vendas.custo_unitario / vendas.preco_unitario
+    margem_por_ano = vendas.groupby("ano").margem.mean()
+    assert margem_por_ano.max() - margem_por_ano.min() < 0.04
+
+
+def test_catalogo_muda_com_lancamentos_e_itens_fora_de_linha(dados):
+    produtos = dados.produtos
+    lancados = pd.to_datetime(produtos.data_cadastro).dt.date > dados.data_inicio
+    assert lancados.mean() >= 0.08
+    inativos = produtos[produtos.situacao == "Inativo"]
+    assert len(inativos) >= 30
+    # um item fora de linha vendeu no histórico e parou antes do fim
+    ultima = dados.vendas.groupby("sku").data.max()
+    assert (inativos.sku.map(ultima).dropna() < DATA_FIM - timedelta(days=30)).all()
+    assert inativos.sku.isin(ultima.index).mean() > 0.8
+
+
+def test_rotatividade_da_equipe(dados):
+    """Pelo menos 1 atendente e 1 mecânico saem no histórico e alguém entra no lugar."""
+    equipe = dados.funcionarios
+    for funcao in (ATENDENTE, MECANICO):
+        da_funcao = equipe[equipe.funcao == funcao]
+        sairam = da_funcao.data_desligamento.dropna()
+        sairam = sairam[sairam > dados.data_inicio]
+        assert len(sairam) >= 1
+        for saida in sairam:
+            substitutos = da_funcao.data_admissao.between(
+                saida - timedelta(days=60), saida + timedelta(days=60)
+            )
+            assert substitutos.any()
+
+
+def test_ninguem_trabalha_de_ferias_nem_fora_do_contrato(dados):
+    equipe = dados.funcionarios.set_index("id_funcionario")
+    por_nome = dados.funcionarios.set_index("nome").id_funcionario
+    trabalho = pd.concat(
+        [
+            dados.vendas[["id_vendedor", "data"]].rename(columns={"id_vendedor": "id"}),
+            dados.ordens_servico.assign(id=dados.ordens_servico.mecanico.map(por_nome))[
+                ["id", "data_abertura"]
+            ].rename(columns={"data_abertura": "data"}),
+        ]
+    ).drop_duplicates()
+    assert trabalho.id.notna().all()
+    admissao = trabalho.id.map(equipe.data_admissao)
+    saida = trabalho.id.map(equipe.data_desligamento).fillna(date.max)
+    assert ((trabalho.data >= admissao) & (trabalho.data <= saida)).all()  # inclusive
+    assert len(dados.ferias) >= 10
+    for f in dados.ferias.itertuples():
+        do_funcionario = trabalho[trabalho.id == f.id_funcionario]
+        assert not do_funcionario.data.between(f.inicio, f.fim).any()
 
 
 def test_curva_abc_aproximadamente_80_20(dados):
@@ -129,8 +217,12 @@ def test_motoboy_troca_oleo_a_cada_30_dias(dados):
     assert 25 <= intervalos.median() <= 50  # parte das trocas vai pro balcão, alongando o intervalo
 
 
-def test_oficina_tem_3_a_4_mecanicos(dados):
-    assert 3 <= dados.ordens_servico.mecanico.nunique() <= 4
+def test_oficina_tem_3_a_4_mecanicos_hoje_e_menos_no_inicio(dados):
+    os_ = dados.ordens_servico.assign(data=pd.to_datetime(dados.ordens_servico.data_abertura))
+    ultimo_ano = os_[os_.data > pd.Timestamp(DATA_FIM - timedelta(days=90))]
+    primeiro_ano = os_[os_.data < pd.Timestamp(dados.data_inicio + timedelta(days=90))]
+    assert 3 <= ultimo_ano.mecanico.nunique() <= 4
+    assert primeiro_ano.mecanico.nunique() < ultimo_ano.mecanico.nunique()
 
 
 def test_sujeira_telefones_faltando(sujos):

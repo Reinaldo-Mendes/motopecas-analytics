@@ -57,9 +57,13 @@ def test_formatar_telefone():
 
 
 def test_resumo_meses_usa_so_meses_completos(con):
+    from config import DATA_FIM_PADRAO, subtrair_meses
+
     meses = resumo_meses(con)
-    assert meses["atual"]["mes"] == date(2026, 10, 1)  # novembro/2026 está pela metade
-    assert meses["anterior"]["mes"] == date(2026, 9, 1)
+    # os dados terminam no meio do mês (ex.: 07/12/2026): esse mês fica de fora
+    mes_final = DATA_FIM_PADRAO.replace(day=1)
+    assert meses["atual"]["mes"] == subtrair_meses(mes_final, 1)
+    assert meses["anterior"]["mes"] == subtrair_meses(mes_final, 2)
 
 
 def test_resumo_estoque_consistente(con):
@@ -72,7 +76,7 @@ def test_achados_estruturados_e_ordenados_pelo_impacto(con):
     achados = principais_achados(con)
     assert len(achados) >= 8
     assert {a.tipo for a in achados} <= {"alerta", "oportunidade", "info"}
-    assert {a.pagina for a in achados} <= {"estoque", "vendas", "oficina", "clientes"}
+    assert {a.pagina for a in achados} <= {"estoque", "vendas", "oficina", "clientes", "equipe"}
     com_impacto = [a for a in achados if a.tipo != "info"]
     assert achados[: len(com_impacto)] == com_impacto  # contexto sempre no fim
     impactos = [a.impacto for a in com_impacto]
@@ -91,9 +95,17 @@ def test_troca_de_oleo_da_semana(con):
 
 
 def test_resumo_geral_bate_com_o_faturamento_mensal(con):
-    """Os dados têm exatamente 2 anos: os dois períodos de 12 meses somam o faturamento todo."""
+    """Os dois períodos de 12 meses somam o faturamento dos últimos 730 dias."""
     geral = resumo_geral(con)
-    total = con.execute("SELECT sum(faturamento) FROM analise.faturamento_mensal").fetchone()[0]
+    total = con.execute("""
+        WITH movimento AS (
+            SELECT data, receita FROM analise.itens_vendidos
+            UNION ALL
+            SELECT data_abertura, valor_mao_obra FROM analise.ordens_concluidas
+        )
+        SELECT sum(receita) FROM movimento
+        WHERE data > (SELECT data_referencia FROM analise.referencia) - 730
+    """).fetchone()[0]
     assert geral["faturamento_12m"] + geral["faturamento_anterior"] == pytest.approx(total)
     origens = geral["pct_balcao"] + geral["pct_pecas_oficina"] + geral["pct_mao_de_obra"]
     assert origens == pytest.approx(1)
@@ -126,13 +138,14 @@ def test_resumo_sem_dois_anos_nao_compara():
         "pct_gasto_campeoes": 0.5,
         "qtd_sumindo": 0,
         "qtd_nao_pode_perder": 0,
+        "meses_historico": 11,
     }
     textos = textos_resumo(geral, [])
     assert textos[0].startswith(
         "**Vendas:** R$\u00a01,0\u00a0mil faturados nos últimos 12 meses. Sobraram"
     )
     assert textos[2] == (
-        "**Clientes:** 20 compraram no período, 10 deles ativos. Os 4 melhores (20% de quem "
-        "comprou) fazem 50% do gasto dos clientes identificados."
+        "**Clientes:** 20 compraram nos 11 meses de histórico, 10 deles ativos. Os 4 melhores "
+        "(20% de quem comprou) fazem 50% do gasto dos clientes identificados."
     )
     assert len(textos) == 3  # sem achados, sem a linha "Onde agir primeiro"

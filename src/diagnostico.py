@@ -10,6 +10,8 @@ from dataclasses import dataclass
 import duckdb
 
 from formatacao import (
+    contar_meses,
+    descrever_meses,
     formatar_data,
     formatar_moeda,
     formatar_moeda_curta,
@@ -502,7 +504,7 @@ def principais_achados(con: duckdb.DuckDBPyConnection) -> list[Achado]:
                 f"é o prazo médio de {prazo['mecanico']} nos serviços além da troca de óleo, "
                 f"contra {formatar_numero(prazo['dias_demais'], 1)} dos outros mecânicos.",
                 "info",
-                "oficina",
+                "equipe",
             )
         )
     achados += [
@@ -587,7 +589,10 @@ def resumo_geral(con: duckdb.DuckDBPyConnection) -> dict:
         FROM analise.clientes_rfm
     """,
     )
-    return vendas | clientes  # junta os dois dicionários, como putAll() de um Map em Java
+    ref = consultar_linha(con, "SELECT data_inicial, data_referencia FROM analise.referencia")
+    historico = {"meses_historico": contar_meses(ref["data_inicial"], ref["data_referencia"])}
+    # junta os dicionários, como putAll() de um Map em Java
+    return vendas | clientes | historico
 
 
 def junto(valor: str) -> str:
@@ -630,8 +635,10 @@ def textos_resumo(geral: dict, achados: list[Achado], qtd_achados: int = 3) -> l
                 else "."
             )
         # a porcentagem é sobre quem comprou, não sobre o cadastro (que tem quem nunca comprou)
+        meses = geral.get("meses_historico")
+        quando = f"nos {descrever_meses(meses)} de histórico" if meses else "no período"
         textos.append(
-            f"**Clientes:** {formatar_numero(geral['clientes_total'])} compraram no período, "
+            f"**Clientes:** {formatar_numero(geral['clientes_total'])} compraram {quando}, "
             f"{formatar_numero(geral['clientes_ativos'])} deles ativos. Os "
             f"{formatar_numero(geral['qtd_campeoes'])} melhores "
             f"({formatar_pct(geral['qtd_campeoes'] / geral['clientes_total'], 0)} de quem "

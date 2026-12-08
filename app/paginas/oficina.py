@@ -1,8 +1,8 @@
-"""Oficina: volume, orçamentos recusados, produção e prazo por mecânico, serviços e venda casada."""
+"""Oficina: volume, orçamentos recusados, serviços e venda casada (mecânicos: página Equipe)."""
 
 import streamlit as st
 
-from componentes import cabecalho, secao
+from componentes import agregar_trimestres, cabecalho, escolher_periodo, link_pagina, secao
 from dados import calcular, consultar
 from diagnostico import resumo_cancelamentos, tem_oficina
 from formatacao import (
@@ -11,8 +11,9 @@ from formatacao import (
     formatar_moeda_curta,
     formatar_numero,
     formatar_pct,
+    formatar_trimestre,
 )
-from graficos import NEUTRO, SERIES, barras_horizontais, linha, mapa_de_calor, mostrar
+from graficos import barras_horizontais, linha, mapa_de_calor, mostrar
 
 cabecalho("Oficina", "OS (ordens de serviço): volume, recusas, prazo e o que vender junto.")
 
@@ -24,17 +25,8 @@ if not calcular("tem_oficina", tem_oficina):  # planilha enviada por uma loja se
     )
     st.stop()  # encerra a página aqui, como um return no meio de um método
 
-periodo = (
-    st.segmented_control(
-        "Período", ["Últimos 12 meses", "Últimos 24 meses"], default="Últimos 12 meses"
-    )
-    or "Últimos 12 meses"
-)
-dias = 365 if periodo == "Últimos 12 meses" else 730
-os_ = consultar(f"""
-    SELECT * FROM analise.ordens_concluidas
-    WHERE data_abertura > (SELECT data_referencia FROM analise.referencia) - {dias}
-""")
+periodo = escolher_periodo("periodo_oficina")
+os_ = consultar(f"SELECT * FROM analise.ordens_concluidas WHERE {periodo.filtro('data_abertura')}")
 
 col1, col2 = st.columns(2)
 col1.metric("OS concluídas", formatar_numero(len(os_)), border=True, help="OS = ordem de serviço.")
@@ -53,22 +45,23 @@ col2.metric(
     help="Da abertura à conclusão da OS.",
 )
 
-# ---- OS por mês ----
-secao("OS concluídas por mês", "Só meses completos.")
-mensal = consultar(f"""
-    SELECT m.mes, m.qtd_os, m.mes_completo
-    FROM analise.faturamento_mensal AS m
-    WHERE m.mes_completo
-      AND m.mes > (SELECT date_trunc('month', data_referencia) FROM analise.referencia)
-                  - INTERVAL {dias // 30} MONTH
-    ORDER BY m.mes
-""")
-rotulos = [formatar_mes(m) for m in mensal.mes]
+# ---- OS por mês (por trimestre nos períodos longos) ----
+unidade = "trimestre" if periodo.trimestral else "mês"
+secao(f"OS concluídas por {unidade}", f"Só {unidade}s completos.")
+mensal = consultar(
+    f"SELECT * FROM analise.faturamento_mensal WHERE {periodo.filtro_mes()} ORDER BY mes"
+)
+if periodo.trimestral:
+    mensal = agregar_trimestres(mensal)
+mensal = mensal[mensal.mes_completo]
+rotulos = [(formatar_trimestre if periodo.trimestral else formatar_mes)(m) for m in mensal.mes]
 mostrar(
     linha(
         rotulos, mensal.qtd_os.tolist(), "OS", rotulo_final=formatar_numero(mensal.qtd_os.iloc[-1])
     ),
-    mensal.assign(Mês=rotulos, OS=mensal.qtd_os)[["Mês", "OS"]],
+    mensal.assign(**{unidade.capitalize(): rotulos}, OS=mensal.qtd_os)[
+        [unidade.capitalize(), "OS"]
+    ],
 )
 if len(mensal) > 1 and mensal.qtd_os.iloc[0]:
     os_inicio, os_fim = int(mensal.qtd_os.iloc[0]), int(mensal.qtd_os.iloc[-1])
@@ -76,7 +69,7 @@ if len(mensal) > 1 and mensal.qtd_os.iloc[0]:
     sinal = "+" if v >= 0 else "-"
     st.caption(
         f"De {rotulos[0]} a {rotulos[-1]}: de {formatar_numero(os_inicio)} para "
-        f"{formatar_numero(os_fim)} OS por mês ({sinal}{formatar_pct(abs(v), 0)}). "
+        f"{formatar_numero(os_fim)} OS por {unidade} ({sinal}{formatar_pct(abs(v), 0)}). "
         "O eixo não começa em zero, então a oscilação parece maior do que é."
     )
 
@@ -160,73 +153,14 @@ st.caption(
     "segurar essas vendas."
 )
 
-# ---- Mecânicos ----
-secao("Produção por mecânico")
-mecanicos = (
-    os_.groupby("mecanico", as_index=False)
-    .agg(
-        qtd=("numero_os", "count"),
-        mao=("valor_mao_obra", "sum"),
-        dias=("dias_na_oficina", "mean"),
-        inicio=("data_abertura", "min"),
+# ---- Mecânicos: ficam na página Equipe, por mês trabalhado ----
+with st.container(border=True):
+    st.markdown(
+        "**Produção, prazo, venda casada e retrabalho por mecânico** estão na página Equipe, "
+        "por mês trabalhado (sem férias), para comparar quem entrou há pouco com quem está há "
+        "anos."
     )
-    .sort_values("mao", ascending=False)
-)
-mostrar(
-    barras_horizontais(
-        mecanicos.mecanico.tolist(),
-        mecanicos.mao.tolist(),
-        "Mão de obra",
-        textos=[formatar_moeda_curta(v) for v in mecanicos.mao],
-    ),
-    mecanicos.assign(
-        Mecânico=mecanicos.mecanico,
-        OS=mecanicos.qtd,
-        **{
-            "Mão de obra": mecanicos.mao.map(formatar_moeda),
-            "Dias médios": mecanicos.dias.map(lambda d: formatar_numero(d, 1)),
-            "Primeira OS no período": mecanicos.inicio.map(formatar_mes),
-        },
-    )[["Mecânico", "OS", "Mão de obra", "Dias médios", "Primeira OS no período"]],
-)
-st.caption(
-    "Atenção ao comparar: um mecânico contratado no meio do período tem menos meses de "
-    "produção (veja a coluna 'Primeira OS no período' na tabela)."
-)
-
-# ---- Prazo por mecânico (sempre 12 meses) ----
-secao(
-    "Prazo de entrega por mecânico",
-    "Últimos 12 meses, sem a troca de óleo (rápida para todo mundo).",
-)
-prazo = consultar("SELECT * FROM analise.oficina_prazo ORDER BY dias_medios DESC")
-mais_lento = prazo.iloc[0]
-mostrar(
-    barras_horizontais(
-        prazo.mecanico.tolist(),
-        prazo.dias_medios.tolist(),
-        "Dias médios",
-        formato="%{x:.1f} dias",
-        textos=[f"{formatar_numero(d, 1)} dias" for d in prazo.dias_medios],
-        cores=[SERIES[1] if i == 0 else NEUTRO for i in range(len(prazo))],
-    ),
-    prazo.assign(
-        Mecânico=prazo.mecanico,
-        OS=prazo.qtd_os,
-        **{
-            "Dias médios": prazo.dias_medios.map(lambda d: formatar_numero(d, 1)),
-            "Entregue no dia": prazo.entregue_no_dia_pct.map(formatar_pct),
-            "3 dias ou mais": prazo.tres_dias_ou_mais_pct.map(formatar_pct),
-        },
-    )[["Mecânico", "OS", "Dias médios", "Entregue no dia", "3 dias ou mais"]],
-)
-st.caption(
-    f"Em laranja, o mais lento: {mais_lento.mecanico} entrega "
-    f"{formatar_pct(mais_lento.entregue_no_dia_pct, 0)} das OS no mesmo dia, contra "
-    f"{formatar_pct(prazo.iloc[1:].entregue_no_dia_pct.mean(), 0)} dos colegas. Moto parada é "
-    "cliente sem trabalhar (principalmente motoboy): vale acompanhar ou parear com um mecânico "
-    "mais experiente."
-)
+    link_pagina("equipe", "Ver a equipe", ":material/arrow_forward:")
 
 # ---- Serviços ----
 secao("Serviços")

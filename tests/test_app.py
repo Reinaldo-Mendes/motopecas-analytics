@@ -17,6 +17,7 @@ TITULOS = {
     "vendas.py": "Vendas e margem",
     "oficina.py": "Oficina",
     "clientes.py": "Clientes",
+    "equipe.py": "Equipe",
     "dados_brutos.py": "Dados brutos",
     "seus_dados.py": "Seus dados",
 }
@@ -80,3 +81,29 @@ def test_seletor_troca_o_grafico(pagina, chave, opcao, tipo_antes, tipo_depois):
     depois = tipos_de_grafico(app)
     assert depois.count(tipo_antes) == antes.count(tipo_antes) - 1
     assert depois.count(tipo_depois) == antes.count(tipo_depois) + 1
+
+
+@pytest.mark.parametrize(
+    ("pagina", "chave"),
+    [
+        ("visao_geral", "periodo_faturamento_visao_geral"),
+        ("vendas", "periodo_vendas"),
+        ("oficina", "periodo_oficina"),
+        ("equipe", "periodo_equipe"),
+    ],
+)
+def test_filtro_de_periodo_em_todas_as_opcoes(pagina, chave):
+    """12 meses, 24 meses e 5 anos rodam; nos 5 anos o tempo vira trimestre (até 24 pontos)."""
+    app = AppTest.from_file(str(PASTA_APP / "Home.py"), default_timeout=60).run()
+    app.switch_page(f"paginas/{pagina}.py").run()
+    assert app.segmented_control(key=chave).options == ["12 meses", "24 meses", "5 anos"]
+    for opcao in ("24 meses", "5 anos"):
+        app.segmented_control(key=chave).set_value(opcao).run()
+        assert not app.exception, [e.value for e in app.exception]
+    if pagina == "visao_geral":
+        barras = [
+            json.loads(g.proto.spec)["data"][0]
+            for g in app.get("plotly_chart")
+            if json.loads(g.proto.spec)["data"][0]["type"] == "bar"
+        ]
+        assert any(len(b["x"]) == 21 and "tri" in b["x"][0] for b in barras)  # 4º tri/2021…

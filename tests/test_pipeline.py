@@ -49,6 +49,29 @@ def test_receita_de_pecas_da_oficina_bate_com_o_gabarito(con, verdade):
     assert obtida == pytest.approx(esperada, rel=1e-3)
 
 
+def test_preco_zerado_e_corrigido_com_o_preco_da_epoca(con, verdade):
+    """Com inflação, o preço corrigido precisa ser o do mesmo mês, e não o de outro ano."""
+    corrigidos = con.execute("""
+        SELECT numero_pedido, sku, preco_unitario FROM limpo.vendas WHERE preco_corrigido
+    """).df()
+    assert len(corrigidos) > 100
+    gabarito = verdade.vendas[["numero_pedido", "sku", "preco_unitario"]]
+    juntos = corrigidos.merge(gabarito, on=["numero_pedido", "sku"], suffixes=("", "_real"))
+    diferenca = juntos.preco_unitario.astype(float) - juntos.preco_unitario_real
+    assert (diferenca.abs() < 0.01).mean() > 0.90  # o mesmo mês teve venda: preço exato
+    # Item raro, sem venda no mês: o mês mais próximo pode estar do outro lado de um reajuste
+    # (~5%). O preço de outro ano erraria 20% ou mais.
+    assert (diferenca.abs() / juntos.preco_unitario_real).max() < 0.08
+
+
+def test_custo_da_venda_vem_do_erp(con, verdade):
+    esperado = (verdade.vendas.quantidade * verdade.vendas.custo_unitario).sum()
+    obtido = valor(
+        con, "SELECT sum(custo_total) FROM analise.itens_vendidos WHERE origem = 'Balcão'"
+    )
+    assert float(obtido) == pytest.approx(esperado, rel=1e-6)
+
+
 def test_os_canceladas_ficam_fora(con):
     sql = """SELECT count(*) FROM analise.ordens_concluidas o
              JOIN limpo.ordens_servico s USING (numero_os) WHERE s.status <> 'Concluída'"""

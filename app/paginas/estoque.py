@@ -356,7 +356,7 @@ else:
         lista_ajustes = ", ".join(f"{a.categoria.lower()} {a.texto}" for a in ajustes.itertuples())
         st.info(
             f"Ajuste para os próximos {meta_dias} dias, contra os últimos 90: {lista_ajustes}. "
-            "Só entra o que se repetiu nos dois anos de histórico, pelo menor dos dois efeitos. "
+            "Só entra o que se repetiu nos dois últimos anos, pelo menor dos dois efeitos. "
             "Em óleo e filtros, o ajuste só aumenta a compra, nunca reduz.",
             icon=":material/calendar_month:",
         )

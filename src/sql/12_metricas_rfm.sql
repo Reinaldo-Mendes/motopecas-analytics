@@ -1,13 +1,15 @@
 -- 12_metricas_rfm.sql
 -- RFM (Recência, Frequência e valor Monetário): nota de 1 a 5 em cada letra e um SEGMENTO que
--- diz o que fazer com o cliente. Usa os 24 meses de histórico.
+-- diz o que fazer com o cliente.
 --
 -- R (recência) não usa só os dias desde a última visita: 60 dias sem vir é normal para quem usa a
 -- moto no fim de semana e grave para um motoboy. Por isso a nota compara o tempo sem vir com o
 -- intervalo habitual DE CADA CLIENTE (o mesmo do status em 07_metricas_clientes.sql):
 --   5 = dentro do ritmo (até 1x);  4 = até 1,5x;  3 = até 2x  -> status Ativo;
 --   2 = até 4x -> Em risco;  1 = mais que 4x -> Inativo.
--- F (visitas) e M (gasto): posição do cliente entre todos, em 5 faixas iguais (5 = 20% maiores).
+-- F (visitas) e M (gasto): posição do cliente entre todos, em 5 faixas iguais (5 = 20% maiores),
+-- contando só a janela do RFM (dias_rfm em analise.configuracao; hoje, 24 meses). Com 5 anos
+-- de histórico, contar tudo favoreceria quem é cliente há mais tempo.
 -- Empates recebem a mesma nota (percent_rank, e não ntile, que separaria empatados ao acaso).
 --
 -- CLIENTES SUMINDO (o conceito usado em todas as páginas e no resumo): R 1 ou 2 (passou do dobro
@@ -49,8 +51,8 @@ notas AS (
             WHEN atraso <= 4 THEN 2
             ELSE 1
         END AS nota_r,
-        least(5, 1 + floor(5 * percent_rank() OVER (ORDER BY qtd_visitas)))::INTEGER AS nota_f,
-        least(5, 1 + floor(5 * percent_rank() OVER (ORDER BY gasto_total)))::INTEGER AS nota_m
+        least(5, 1 + floor(5 * percent_rank() OVER (ORDER BY qtd_visitas_rfm)))::INTEGER AS nota_f,
+        least(5, 1 + floor(5 * percent_rank() OVER (ORDER BY gasto_rfm)))::INTEGER AS nota_m
     FROM base
 ),
 segmentos AS (

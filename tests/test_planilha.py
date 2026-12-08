@@ -69,7 +69,8 @@ def planilha_preenchida(tabelas: dict[str, pd.DataFrame]) -> io.BytesIO:
     livro = load_workbook(io.BytesIO(gerar_modelo()))
     for aba in ABAS:
         folha = livro[aba.titulo]
-        for linha in tabelas[aba.tabela].itertuples(index=False):
+        colunas = [c.nome for c in aba.colunas]  # na ordem do modelo, não na do CSV
+        for linha in tabelas[aba.tabela].reindex(columns=colunas).itertuples(index=False):
             folha.append([como_no_excel(v) for v in linha])
     saida = io.BytesIO()
     livro.save(saida)
@@ -161,7 +162,7 @@ def test_menos_de_dois_meses_completos():
 
 
 @pytest.mark.parametrize(
-    "pagina", ["visao_geral", "estoque", "vendas", "oficina", "clientes", "dados_brutos"]
+    "pagina", ["visao_geral", "estoque", "vendas", "oficina", "clientes", "equipe", "dados_brutos"]
 )
 def test_paginas_com_os_dados_enviados(banco_enviado, pagina):
     app = AppTest.from_file(str(PASTA_APP / "Home.py"), default_timeout=60)
@@ -222,7 +223,7 @@ def test_loja_sem_oficina_tem_so_achados_do_balcao(banco_sem_oficina):
 
 
 @pytest.mark.parametrize(
-    "pagina", ["visao_geral", "estoque", "vendas", "oficina", "clientes", "dados_brutos"]
+    "pagina", ["visao_geral", "estoque", "vendas", "oficina", "clientes", "equipe", "dados_brutos"]
 )
 def test_paginas_da_loja_sem_oficina(banco_sem_oficina, pagina):
     app = AppTest.from_file(str(PASTA_APP / "Home.py"), default_timeout=60)

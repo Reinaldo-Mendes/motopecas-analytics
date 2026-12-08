@@ -19,7 +19,14 @@ uv run streamlit run app/Home.py         # abre o dashboard em http://localhost:
 uv run python src/bot_telegram.py --mostrar   # mostra o resumo semanal do bot
 uv run ruff check .                      # lint
 uv run pytest                            # testes
+uv run python scripts/medir_desempenho.py --saida antes.json      # tempos, CSVs e números
+uv run python scripts/medir_desempenho.py --comparar antes.json   # depois de uma mudança
 ```
+
+`scripts/medir_desempenho.py` remonta o banco, cronometra o pipeline e cada página (sem
+navegador; na Equipe, também a troca de período) e lista os números e achados da Visão geral.
+Com `--comparar`, mostra antes → depois e marca o que mudou (tempos só a partir de 0,3 s: menos
+que isso é ruído).
 
 Os CSVs brutos ficam versionados, para você ver no GitHub como os dados chegam "sujos".
 O gerador é reproduzível: semente fixa (`--seed`, padrão 42) e histórico de 5 anos terminando

@@ -63,12 +63,12 @@ formatar_periodo = formatar_trimestre if periodo.trimestral else formatar_mes
 
 
 def nome_com_marcas(nome: str, linha: pd.Series) -> str:
-    """'Lucas Ferreira · novo', 'Patrícia Gomes · saiu em set/2026'."""
+    """'Lucas Ferreira · novo', 'Patrícia Gomes · saiu set/26' (curto: cabe na coluna fixa)."""
     marcas = []
     if linha.novo:
         marcas.append("novo")
     if linha.saiu:
-        marcas.append(f"saiu em {formatar_mes(linha.data_desligamento)}")
+        marcas.append(f"saiu {formatar_mes(linha.data_desligamento, ano_curto=True)}")
     return " · ".join([nome, *marcas])
 
 

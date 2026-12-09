@@ -42,9 +42,10 @@ def formatar_data(d: date | None) -> str:
     return "" if d is None or pd.isna(d) else d.strftime("%d/%m/%Y")
 
 
-def formatar_mes(d: date) -> str:
-    """date(2026, 11, 1) -> 'nov/2026'."""
-    return f"{MESES_ABREV[d.month - 1]}/{d.year}"
+def formatar_mes(d: date, ano_curto: bool = False) -> str:
+    """date(2026, 11, 1) -> 'nov/2026'; com `ano_curto`, 'nov/26' (para colunas estreitas)."""
+    ano = f"{d.year % 100:02d}" if ano_curto else d.year
+    return f"{MESES_ABREV[d.month - 1]}/{ano}"
 
 
 def formatar_trimestre(d: date) -> str:

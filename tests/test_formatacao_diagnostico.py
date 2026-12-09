@@ -49,8 +49,6 @@ def test_formatar_numero_pct_data_mes():
     assert formatar_data(None) == ""
     assert formatar_data(pd.NaT) == ""
     assert formatar_mes(date(2026, 3, 1)) == "mar/2026"
-    assert formatar_mes(date(2026, 3, 1), ano_curto=True) == "mar/26"
-    assert formatar_mes(date(2005, 9, 1), ano_curto=True) == "set/05"
 
 
 def test_formatar_telefone():

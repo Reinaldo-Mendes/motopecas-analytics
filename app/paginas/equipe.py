@@ -63,13 +63,23 @@ formatar_periodo = formatar_trimestre if periodo.trimestral else formatar_mes
 
 
 def nome_com_marcas(nome: str, linha: pd.Series) -> str:
-    """'Lucas Ferreira · novo', 'Patrícia Gomes · saiu set/26' (curto: cabe na coluna fixa)."""
+    """'Lucas Ferreira · novo', 'Patrícia Gomes · saiu' (curto: cabe na coluna fixa no celular)."""
     marcas = []
     if linha.novo:
         marcas.append("novo")
     if linha.saiu:
-        marcas.append(f"saiu {formatar_mes(linha.data_desligamento, ano_curto=True)}")
+        marcas.append("saiu")
     return " · ".join([nome, *marcas])
+
+
+def dica_do_nome(tabela: pd.DataFrame, coluna_nome: str) -> str:
+    """Dica da coluna do nome: o que é 'novo' e o mês em que saiu cada um que leva 'saiu'."""
+    dica = "'novo' = menos de 3 meses no período (fora dos destaques)."
+    sairam = [
+        f"{linha[coluna_nome]} saiu em {formatar_mes(linha.data_desligamento)}"
+        for _, linha in tabela[tabela.saiu].iterrows()
+    ]
+    return f"{dica} {'; '.join(sairam)}." if sairam else dica
 
 
 def formatar_indicador(indicador: Indicador, valor: float) -> str:
@@ -279,8 +289,7 @@ with aba_balcao:
             hide_index=True,
             column_config={
                 "Atendente": st.column_config.TextColumn(
-                    width=150, pinned=True,
-                    help="'novo' = menos de 3 meses no período (fora dos destaques).",
+                    width=150, pinned=True, help=dica_do_nome(balcao, "atendente"),
                 ),
                 "Meses": st.column_config.TextColumn(
                     help="Meses trabalhados no período: dias de contrato menos as férias."
@@ -421,8 +430,7 @@ with aba_oficina:
             hide_index=True,
             column_config={
                 "Mecânico": st.column_config.TextColumn(
-                    width=150, pinned=True,
-                    help="'novo' = menos de 3 meses no período (fora dos destaques).",
+                    width=150, pinned=True, help=dica_do_nome(oficina, "mecanico"),
                 ),
                 "Meses": st.column_config.TextColumn(
                     help="Meses trabalhados no período: dias de contrato menos as férias."
